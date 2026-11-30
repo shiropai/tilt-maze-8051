@@ -11,21 +11,25 @@ tilt-maze-8051/
 ├── README.md                 本檔案
 ├── makefile                  SDCC 編譯
 ├── docs/
+│   ├── SPEC.md               ★ 遊戲完整規格（M2～M7，2026-11-30 定稿）
+│   ├── WIRING.md             ★ 接線表（每隻腳一行）
 │   ├── PROJECT_CONTEXT.md    專題規格、腳位、硬體限制、里程碑
 │   ├── HANDOFF.md            聊天端 Claude → Claude Code 的待辦
 │   ├── DEVLOG.md             Claude Code 的開發日誌（聊天端 Claude 讀）
 │   ├── SCHOOL_TEST.md        帶去學校的編譯／硬體測試單
 │   └── CLAUDE_CODE_PROMPT.md 貼給 Claude Code 的提示詞
 ├── inc/                      標頭檔（board.h = 所有腳位）
-├── src/                      程式碼
-└── tools/                    電腦端工具（例如 UART 排行榜，之後加入）
+├── src/                      程式碼（驅動是 C；遊戲本體 game.asm 是組合語言，因為 4 KB 放不下 C 版）
+├── test/                     C 參考版與 8051 模擬器（見 test/README.md）
+└── tools/                    電腦端工具：leaderboard.py（排行榜）、maze.py（關卡產生器）
 ```
 
 ## 編譯與燒錄
 
 ```bash
-make          # 產生 main.hex
+make          # 產生 main.hex（4043 / 4096 bytes）
 make size     # 查看 RAM 使用量
+make sim      # 在模擬器上跑三個測試情境（需要 gcc）
 make clean
 ```
 用課堂的燒錄器把 `main.hex` 燒進 8051。編譯與燒錄都在學校電腦上進行，步驟見 `docs/SCHOOL_TEST.md`。

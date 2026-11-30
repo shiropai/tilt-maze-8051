@@ -19,6 +19,51 @@
 
 ---
 
+### 2026-11-30 09:50　[M2～M7] 遊戲完成（組合語言版），ROM 4043 / 4096，模擬器全部通過
+- **做了什麼**：
+  - 先寫完整規格 `docs/SPEC.md`，用 7 題選擇題讓使用者確認（Q1～Q7 全選推薦：5 關、陷阱洞開局快閃 2 秒後隱藏、3 命同關重來、旋鈕選三段模式、INT1 標題選關／遊戲中重來、排行榜過關數優先再比時間、熱感應必做／自訂迷宮看空間）
+  - M2～M5 先用 C 寫（`test/ref/main_ref.c`），但 **C 版遊戲 3.2 KB + 驅動 1.9 KB ≈ 5.1 KB**，砍了一輪也放不進 4 KB（`--opt-code-size` 等編譯選項沒有幫助）。請使用者選，使用者選「**遊戲核心改用組合語言、驅動維持 C**」
+  - 照 C 版逐段改寫成 `src/game.asm`（約 1200 行，每段註解對應 C 版）。`main.c` 只剩硬體初始化，然後呼叫 `game()`
+  - 為了塞進 4 KB、讓堆疊夠用，驅動也瘦身（見下面「改了哪些檔案」）
+  - M6 `tools/leaderboard.py`；M7 熱感應 LED（自訂迷宮放不下，沒做）
+  - 寫了一個 8051 模擬器（`test/sim`，emu8051 核心 + 虛擬 MPU6050／OLED／MAX7219／MCP3202／按鍵／UART + 會自己走迷宮的自動駕駛），C 版和組語版跑同一組情境
+  - 新增 `docs/WIRING.md`（使用者要求：每隻腳一行，例如 `P2.0 -- CLK(7219 點矩陣，第 1 片)`）
+  - 處理 HANDOFF 第二批（見 HANDOFF 的勾選）；打 tag `m1-hwtest` 標在 5b4ba7a，學校仍可以燒 M1 測試版
+- **改了哪些檔案**：
+  - 新增：`src/game.asm`、`src/levels.c`、`inc/levels.h`、`tools/maze.py`、`tools/leaderboard.py`、`test/`（`ref/main_ref.c`、`sim/`、`scenarios/`、`README.md`）、`docs/SPEC.md`、`docs/WIRING.md`
+  - `src/main.c`：改成只做初始化
+  - `src/sys.c`：**去彈跳修正**（見「遇到的問題」）；UART 接收從 8 bytes 環形緩衝區改成只留最後一個字元（省 9 bytes RAM），刪掉 `uart_available`、`uart_puts`、`pow10_tbl`；`sub_ms` 併進 `pwm_phase`；`led_set`、`buzzer_beep` 拿掉範圍檢查（呼叫端保證）
+  - `src/max7219.c`：初始化改查表；刪掉 `matrix_set_pixel`、`seg_show_uint`（七段數字改由 `game.asm` 和 OLED、UART 共用同一段取位數程式）
+  - `src/oled_i2c.c`：刪掉 `OLED_DisplayString`、`OLED_DisplayUInt`（文字改由 `game.asm` 的字串樣板輸出）
+  - `inc/font.h`：字型改成遊戲用到的 34 個字（加 C G N U V，拿掉 - X），註明上限 51 字
+  - `inc/board.h`：新增 `IR_WAVE_DELTA`（揮手門檻）
+  - `makefile`：`.asm` 組譯規則、`make ref`、`make sim`
+  - 文件：`SPEC.md` 定稿、`SCHOOL_TEST.md` 加第 3 步遊戲測試、`PROJECT_CONTEXT.md` 第 4、6、8 節、`README.md`、`tools/README.md`
+- **編譯結果**：成功、0 警告（SDCC 4.2.0）；**ROM 4043 / 4096 bytes**（剩 53）；**Stack starts at 0x53**（45 bytes）
+  - 組成：驅動 C 1617、遊戲 asm 2179、關卡 110、啟動碼 137
+- **模擬器測試**（`make sim`，128 B RAM 設定）：
+  | 情境 | 結果 |
+  |---|---|
+  | `full_run`：自動駕駛 5 關全破 | `END C=5 T=0428`，和 C 參考版完全相同；七段倒數、OLED 文字、UART 訊息都對 |
+  | `events`：旋鈕選 HARD、INT1 選第 3 關、揮手開始、INT0 暫停／繼續、UART `p` 暫停／繼續、INT1 重來（不扣命）、掉洞 3 次 → GAME OVER、UART `s` 回標題 | 全部通過 |
+  | `timeup`：第 5 關不動 | 34.94 秒後 `TIMEUP 5 LIFE=2`，同關重來 |
+  - 堆疊最深到 0x6B（上限 0x7F，還有 20 bytes 餘裕），沒有錯誤
+  - `leaderboard.py` 用虛擬序列埠（pty）測過：START → 問名字 → END → 存檔、排名正確；終端機輸入 `s` 會送到 8051
+- **實機測試**：未測。**全部只編譯過＋模擬器測過**。模擬器的感測器、按鍵都是理想化的，實機要特別看：MPU6050 方向、點矩陣左右、球的手感、IR 揮手門檻、按鍵彈跳、蜂鳴器有源或無源
+- **遇到的問題**：
+  - **M1 的按鍵去彈跳有 bug**：`last_int0_ms` 只存 `ms` 的低 8 位，ms 每 256 ms 繞一圈，過一陣子再按時差值變成亂數，**約六成的按鍵會被當成彈跳而漏掉**（模擬器測出來的）。改成倒數計數器（按下後 150 ms 內不算）
+  - `IR_WAVE_DELTA` 原本寫 400，但比較的是讀值的高 8 位（0～255），永遠不會成立 → 改成 25（≈ 原始讀值 400）
+  - C 版在 128 B RAM 時堆疊被放到 0x0E、只有 18 bytes，會壓到位元變數；組語版 RAM 用得少，加上 UART 緩衝區縮小，堆疊回到 0x53 之後
+  - SDCC 的 asxxxx：區域標籤 `1$` 不能跨過一般標籤、`sjmp` 只能跳 ±127，改了幾個名字和跳躍指令
+- **需要使用者或聊天端 Claude 決定的事**：
+  - flash 只剩 53 bytes，**自訂迷宮（M7）放不下**。要做的話：換 AT89S52（8 KB），或拿掉別的功能（例如 CLEAR 的閃爍、部分音效）
+  - 揮手門檻、MPU6050 方向、點矩陣左右都要實機測完再調 `board.h`
+  - 遊戲中的 UART 輸出、OLED 寫字會卡住主迴圈幾十 ms（OLED 一個字約 2 ms），模擬器上看不出卡頓，實機請注意手感
+- **下一步**：使用者到學校先燒 `m1-hwtest`（SCHOOL_TEST 第 2 步），再燒遊戲版跑第 3 步；結果回報後修正
+- **commit**：87f06ee（關卡）、3e42ee3（遊戲本體 + 驅動）、92ba71a（模擬器）、1f757a7（排行榜）；文件見本次 commit
+
+---
+
 ### 2026-11-20 23:30　[M1] 縮減 flash：4619 → 3585 bytes，可以放進 AT89S51
 - **做了什麼**：使用者確認晶片是 **AT89S51（4 KB flash、128 B RAM）**，原本的程式放不下，所以依照使用者（聊天端 Claude）的清單逐項縮減。每一步都重新 `make` 並各自 commit：
 

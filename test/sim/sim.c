@@ -2,7 +2,14 @@
  *
  * 沿用 Project 3 的模擬器架構：用 emu8051（Jari Komppa，MIT 授權，見 emu/LICENSE）執行 main.hex，
  * 並在腳位上接上用軟體模擬的元件（接法和 inc/board.h 相同）：
- *   P0.0/P0.1  I2C：SSD1306 OLED（0x78）、MPU6050（0xD0，ACCEL_XOUT_H / ACCEL_YOUT_H 由情境決定）
+ *   P0.0/P0.1  I2C：OLED（0x78，SH1106 132 欄，畫面是第 2～129 欄）、MPU6050（0xD0）
+ *
+ * 硬體「方向」照課堂範例建模（2026-11-30），用來抓畫面轉向、軸向寫錯的問題：
+ *   點矩陣：digit 1..8 = 一片的第 1..8 欄（digit 1 在最左），近端那片在左，bit0 = 最上面一點
+ *           （課堂 Module2 matrix 範例；bit 的上下是推測，和 board.h 的 MATRIX_BIT0_IS_TOP 一樣）
+ *   MPU6050：課堂 Module3 練習 ax = -accel_data[1]、ay = accel_data[0]，也就是
+ *           板子右邊放低 → Y 軸讀值變負；板子下面（靠自己那邊）放低 → X 軸讀值變正
+ *   OLED：  課堂初始化（A1 + C8）= 畫面正的；程式送了別的方向指令就報錯
  *   P2.0/P2.1  序列匯流排 CLK / DIN
  *   P2.2/P2.3  MCP3202 DOUT / CS（CH0 = 可變電阻、CH1 = IR，由情境決定）
  *   P2.4       七段 MAX7219 CS　　P2.5  點矩陣 MAX7219 ×2 CS（近端那片在左邊）
@@ -13,13 +20,18 @@
  *   main.map 用來找 _state、_level、_cell、_frac、_vel、_levels 的位址（自動駕駛、狀態紀錄用）
  *
  * 情境檔每行：時間(秒) 指令 [參數]
- *   AX n / AY n     MPU6050 X / Y 加速度高位元組（-128..127，1g ≈ 64）
+ *   TX n / TY n     把板子往右（TX > 0，右邊放低）／往下（TY > 0，下面放低）傾斜，n = 加速度高位元組（1g ≈ 64）
+ *                   模擬器依上面的 MPU6050 擺法換算成 X、Y 軸讀值
+ *   CHECKMAP        比對點矩陣「實際畫面」和 test/scenarios/levels.txt 的本關地圖（球、終點、洞的格子除外）
+ *   EXPECT x0 x1 y0 y1  球的格子要在這個範圍內，而且點矩陣上「在閃的點」也要在球的格子（方向測試用）
  *   POT n / IR n    ADC 讀值（0..4095）
  *   INT0 / INT1     按一下按鍵
  *   RX c            電腦送一個字元給 8051
  *   AUTO 1 / AUTO 0 自動駕駛開／關：在 PLAY 狀態時用 BFS 找路，傾斜板子讓球走到終點（避開陷阱洞）
  *   AUTO 2          自動駕駛故意走向本關第一個陷阱洞（測掉洞）
  *   SNAP            印出點矩陣、七段、LED
+ *   OLED name       檢查 OLED 方向設定和課堂範例一樣（A1 + C8），而且只寫在看得到的第 2～129 欄；
+ *                   再把畫面存成 obj/oled_name.pgm（玩家看到的樣子，128×64 放大 4 倍）
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,8 +76,30 @@ static int ram(int a) { return a < 0 ? -1 : cpu.mLowerData[a & 0x7F]; }
 
 /* ---------------- 情境 ---------------- */
 #define MAXSC 512
-static double sc_t[MAXSC]; static char sc_cmd[MAXSC][8]; static int sc_arg[MAXSC], nsc, sc_next;
-static int ax, ay, pot = 2000, ir = 300, autopilot;
+static double sc_t[MAXSC]; static char sc_cmd[MAXSC][10]; static int sc_arg[MAXSC], sc_a[MAXSC][4], nsc, sc_next;
+static char sc_name[MAXSC][16];             /* OLED 指令的檔名 */
+static int tx, ty, pot = 2000, ir = 300, autopilot;      /* tx / ty：板子實際的傾斜（往右、往下為正） */
+
+/* 關卡文字圖（tools/maze.py 產生的 test/scenarios/levels.txt）：自動駕駛和 CHECKMAP 用 */
+static char lv_map[5][8][17];
+static void load_levels(const char *fn)
+{
+    FILE *f = fopen(fn, "r"); char line[64]; int L = 0, y = 0;
+    if (!f) { printf("找不到 %s，自動駕駛／CHECKMAP 無法使用\n", fn); return; }
+    while (L < 5 && fgets(line, sizeof line, f)) {
+        if (line[0] == '\n') continue;
+        memcpy(lv_map[L][y], line, 16); lv_map[L][y][16] = 0;
+        if (++y == 8) { y = 0; L++; }
+    }
+    fclose(f);
+}
+static int lv_wall(int L, int x, int y) { return lv_map[L][y][x] == '#'; }
+static int lv_find(int L, char c, int k)       /* 第 k 個 c 的格子 (x << 4) | y，沒有回傳 -1 */
+{
+    int x, y;
+    for (y = 0; y < 8; y++) for (x = 0; x < 16; x++) if (lv_map[L][y][x] == c && k-- == 0) return (x << 4) | y;
+    return -1;
+}
 
 /* ---------------- I2C 匯流排 ---------------- */
 static int scl = 1, sda = 1, slave_sda = 1;
@@ -73,24 +107,26 @@ enum { IDLE, ADDR, WR, RD };
 static int st = IDLE, wbit, rbit, dev, to_read, master_ack, acked;
 static unsigned char sh, rbyte;
 
-static unsigned char oram[8][128];
-static int o_ctrl, o_co, o_dc, o_args, o_page, o_col, o_on, o_a1, o_c8, oled_bytes;
+static unsigned char oram[8][132];                /* SH1106：132 欄，模組只看得到第 2～129 欄 */
+static int o_ctrl, o_co, o_dc, o_args, o_page, o_col, o_on, o_a1, o_c8, oled_bytes, o_hidden;
 static unsigned char o_cmd;
 static void oled_byte(unsigned char b)
 {
     oled_bytes++;
     if (o_ctrl) { o_co = b >> 7; o_dc = (b >> 6) & 1; o_ctrl = 0; return; }
-    if (o_dc) { oram[o_page][o_col] = b; o_col = (o_col + 1) & 127; }
+    if (o_dc) { if (o_col < 132) oram[o_page][o_col] = b; if (o_col < 2 || o_col > 129) o_hidden++; o_col++; }
     else if (o_args) o_args--;
     else {
         o_cmd = b;
         if (b >= 0xB0 && b <= 0xB7) o_page = b & 7;
         else if (b <= 0x0F) o_col = (o_col & 0xF0) | b;
-        else if (b >= 0x10 && b <= 0x17) o_col = ((b & 7) << 4) | (o_col & 0x0F);
+        else if (b >= 0x10 && b <= 0x18) o_col = ((b & 0x0F) << 4) | (o_col & 0x0F);
         else if (b == 0xAF) o_on = 1;
         else if (b == 0xAE) o_on = 0;
         else if (b == 0xA1) o_a1 = 1;
+        else if (b == 0xA0) o_a1 = 0;
         else if (b == 0xC8) o_c8 = 1;
+        else if (b == 0xC0) o_c8 = 0;
         else if (b == 0xA8 || b == 0xD3 || b == 0xDA || b == 0x81 || b == 0xD5 || b == 0x8D ||
                  b == 0xD9 || b == 0xDB || b == 0x20) o_args = 1;
         else if (b == 0x21 || b == 0x22 || b == 0xA3) o_args = 2;
@@ -103,8 +139,8 @@ static int m_ptr, m_wcount, mpu_reads, mpu_awake;
 static unsigned char mpu_reg(int r)
 {
     mpu_reads++;
-    if (r == 0x3B) return (unsigned char)ax;
-    if (r == 0x3D) return (unsigned char)ay;
+    if (r == 0x3B) return (unsigned char)(ty);       /* X 軸：下面放低 → 正 */
+    if (r == 0x3D) return (unsigned char)(-tx);      /* Y 軸：右邊放低 → 負 */
     if (r == 0x3F) return 64;            /* Z = 1g */
     if (r == 0x75) return 0x68;
     return 0;
@@ -165,6 +201,7 @@ static int a_state, a_cfg, a_cfgbits, a_out, a_val, a_dout = 1, adc_reads[2];
 static unsigned long long shreg;           /* MAX7219 移位暫存器（三片都一直在移，只有 CS 上升才鎖存） */
 static unsigned char seg[8], seg_decode, mat[2][8];  /* mat[0] = 近端、mat[1] = 遠端 */
 static int mat_writes, seg_changed, mat_inited;
+static void mat_frame(void);
 static void max_reg(unsigned char *digits, unsigned char *decode, int addr, int dat)
 {
     if (addr >= 1 && addr <= 8) { if (digits[addr - 1] != dat) seg_changed = 1; digits[addr - 1] = dat; }
@@ -202,14 +239,25 @@ static void p2_write(struct em8051 *c, uint8_t r)
             if (a1 >= 1 && a1 <= 8) mat[1][a1 - 1] = (shreg >> 16) & 0xFF;
             if (a0 == 0x0C) mat_inited = 1;
             mat_writes++;
+            if (a0 == 8) mat_frame();          /* 第 8 欄送完 = 一整個畫面 */
         }
     }
 }
 static uint8_t p2_read(struct em8051 *c, uint8_t r)
 { (void)r; return (c->mSFR[REG_P2] & ~0x04) | ((((c->mSFR[REG_P2] >> 2) & 1) & a_dout) << 2); }
 
-/* 16 x 8 畫面：x 0..7 是左片（近端）、8..15 是右片（遠端），bit7 = 最左欄 */
-static int pix(int x, int y) { return (mat[x < 8 ? 0 : 1][y] >> (7 - (x & 7))) & 1; }
+/* 16 x 8 實際畫面（課堂 matrix 範例的接法）：x 0..7 是左片（近端）、8..15 是右片（遠端），
+ * digit (x & 7) + 1 = 那一欄，bit y = 第 y 行（bit0 = 最上面） */
+static int pix(int x, int y) { return (mat[x < 8 ? 0 : 1][x & 7] >> y) & 1; }
+static int blink_cnt[16][8], last_pix[16][8];    /* 每個點亮暗切換的次數（找「在閃的球」） */
+static void mat_frame(void)
+{
+    int x, y;
+    for (x = 0; x < 16; x++) for (y = 0; y < 8; y++) {
+        int v = pix(x, y);
+        if (v != last_pix[x][y]) { blink_cnt[x][y]++; last_pix[x][y] = v; }
+    }
+}
 
 /* ---------------- 蜂鳴器 ---------------- */
 static int buz; static double b_first = -1, b_last = -1; static long b_toggles;
@@ -245,6 +293,34 @@ static void sbuf_write(struct em8051 *c, uint8_t r)
 static long led_on[8], led_n;
 
 /* ---------------- 輸出 ---------------- */
+/* OLED 方向檢查 + 存圖。課堂 OLED 範例用 A1（左右翻）+ C8（上下翻），模組正放時字是正的；
+ * 程式送別的組合，實機上畫面會鏡像或倒過來 */
+static void decode_line(int page, char *out);
+static void oled_dump(const char *name)
+{
+    char fn[96]; FILE *f; int X, Y, k, used = 0;
+    if (!o_on) { printf("ERR t=%.3f OLED 還沒開（沒送 0xAF）\n", now()); errors++; }
+    if (!o_a1 || !o_c8) {
+        printf("ERR t=%.3f OLED 方向和課堂範例不同：%s、%s → 實機上畫面會%s\n", now(),
+               o_a1 ? "A1" : "A0", o_c8 ? "C8" : "C0", !o_a1 && !o_c8 ? "倒過來" : !o_a1 ? "左右鏡像" : "上下顛倒");
+        errors++;
+    }
+    used = o_hidden;                       /* SH1106 的 RAM 有 132 欄，模組只接到第 2～129 欄 */
+    if (used) { printf("ERR t=%.3f OLED 有 %d 個 byte 寫在看不到的第 0、1、130、131 欄（SH1106 偏移沒算對）\n", now(), used); errors++; }
+    snprintf(fn, sizeof fn, "obj/oled_%s.pgm", name);
+    f = fopen(fn, "wb");
+    if (!f) return;
+    fprintf(f, "P5 %d %d 255\n", 128 * 4, 64 * 4);
+    for (Y = 0; Y < 64 * 4; Y++)
+        for (X = 0; X < 128 * 4; X++) {
+            int x = X / 4, y = Y / 4;
+            fputc(((oram[y >> 3][x + 2] >> (y & 7)) & 1) ? 255 : 0, f);   /* 每個 byte 的 bit0 在上面 */
+        }
+    fclose(f);
+    for (k = 0; k < 8; k++) { char l[32]; decode_line(k, l); if (l[0]) printf("OLED t=%7.3f 第 %d 行 |%s\n", now(), k, l); }
+    printf("CHECK t=%7.3f OLED 方向 A1+C8 和課堂範例一樣，畫面存到 %s\n", now(), fn);
+}
+
 static void decode_line(int page, char *out)
 {
     int x, n = 0, g, k, nch = (int)strlen(FONT_CHARS);
@@ -287,19 +363,14 @@ static void snap(void)
 
 /* ---------------- 自動駕駛 ---------------- */
 static unsigned char code_mem[65536];
-static int lv_wall(int L, int x, int y)
-{
-    int b = sym_levels + L * 22 + (x < 8 ? 0 : 8) + y;
-    return (code_mem[b] >> (7 - (x & 7))) & 1;
-}
 static void autopilot_step(void)
 {
     static int dist[16][8];
     int L = ram(sym_level), cx = ram(sym_cell), cy = ram(sym_cell + 1), x, y, k, changed;
-    int base = sym_levels + L * 22;
-    int tgt = (autopilot == 2) ? code_mem[base + 18] : code_mem[base + 17];   /* AUTO 2：故意走向第一個陷阱洞 */
+    int goal = lv_find(L < 0 || L > 4 ? 0 : L, 'G', 0);
+    int tgt = (autopilot == 2 && lv_find(L, 'H', 0) >= 0) ? lv_find(L, 'H', 0) : goal;   /* AUTO 2：故意走向第一個陷阱洞 */
     int gx = tgt >> 4, gy = tgt & 7;
-    int tx = cx, ty = cy, best;
+    int nx = cx, ny = cy, best;
     int px, py, vx, vy;
     if (L < 0 || L > 4 || cx > 15 || cy > 7) return;
     for (x = 0; x < 16; x++) for (y = 0; y < 8; y++) dist[x][y] = 999;
@@ -309,7 +380,7 @@ static void autopilot_step(void)
         for (x = 0; x < 16; x++) for (y = 0; y < 8; y++) {
             int hole = 0;
             if (lv_wall(L, x, y)) continue;
-            for (k = 0; k < 3; k++) { int h = code_mem[base + 18 + k]; if (h != code_mem[base + 17] && h != tgt && (h >> 4) == x && (h & 7) == y) hole = 1; }
+            for (k = 0; k < 3; k++) { int h = lv_find(L, 'H', k); if (h >= 0 && h != tgt && (h >> 4) == x && (h & 7) == y) hole = 1; }
             if (hole) continue;
             best = dist[x][y];
             if (x > 0 && dist[x - 1][y] + 1 < best) best = dist[x - 1][y] + 1;
@@ -320,25 +391,25 @@ static void autopilot_step(void)
         }
     } while (changed);
     best = dist[cx][cy];
-    if (cx > 0 && dist[cx - 1][cy] < best) { best = dist[cx - 1][cy]; tx = cx - 1; ty = cy; }
-    if (cx < 15 && dist[cx + 1][cy] < best) { best = dist[cx + 1][cy]; tx = cx + 1; ty = cy; }
-    if (cy > 0 && dist[cx][cy - 1] < best) { best = dist[cx][cy - 1]; tx = cx; ty = cy - 1; }
-    if (cy < 7 && dist[cx][cy + 1] < best) { best = dist[cx][cy + 1]; tx = cx; ty = cy + 1; }
+    if (cx > 0 && dist[cx - 1][cy] < best) { best = dist[cx - 1][cy]; nx = cx - 1; ny = cy; }
+    if (cx < 15 && dist[cx + 1][cy] < best) { best = dist[cx + 1][cy]; nx = cx + 1; ny = cy; }
+    if (cy > 0 && dist[cx][cy - 1] < best) { best = dist[cx][cy - 1]; nx = cx; ny = cy - 1; }
+    if (cy < 7 && dist[cx][cy + 1] < best) { best = dist[cx][cy + 1]; nx = cx; ny = cy + 1; }
     /* 目標 = 下一格的正中間；PD 控制：想要的速度和位置誤差成正比，傾斜量 = 速度差 */
     px = cx * 256 + ram(sym_frac); py = cy * 256 + ram(sym_frac + 1);
     vx = (signed char)ram(sym_vel); vy = (signed char)ram(sym_vel + 1);
     {
-        int ex = tx * 256 + 128 - px, ey = ty * 256 + 128 - py;
+        int ex = nx * 256 + 128 - px, ey = ny * 256 + 128 - py;
         int dvx = ex / 8, dvy = ey / 8, rx, ry;
         if (dvx > 20) dvx = 20; if (dvx < -20) dvx = -20;
         if (dvy > 20) dvy = 20; if (dvy < -20) dvy = -20;
         rx = (dvx - vx) * 6; ry = (dvy - vy) * 6;
         if (rx > 90) rx = 90; if (rx < -90) rx = -90;
         if (ry > 90) ry = 90; if (ry < -90) ry = -90;
-        ax = rx;            /* TILT_X_SIGN = +1 */
-        ay = -ry;           /* TILT_Y_SIGN = -1 */
+        tx = rx;            /* 想往右就把板子右邊放低（實際的傾斜，和 board.h 的設定無關） */
+        ty = ry;
         if (getenv("APDBG")) printf("AP t=%.2f cell=(%d,%d) frac=(%d,%d) v=(%d,%d) next=(%d,%d) dist=%d tilt=(%d,%d)\n",
-                                    now(), cx, cy, ram(sym_frac), ram(sym_frac + 1), vx, vy, tx, ty, best, ax, ay);
+                                    now(), cx, cy, ram(sym_frac), ram(sym_frac + 1), vx, vy, nx, ny, best, tx, ty);
     }
 }
 
@@ -367,6 +438,41 @@ static void except(struct em8051 *c, int code)
     }
 }
 
+/* ---------------- 方向檢查 ---------------- */
+/* 點矩陣實際畫面 vs 關卡文字圖：牆要亮、空地要暗（球、終點、陷阱洞的格子會閃，不檢查） */
+static void check_map(void)
+{
+    int L = ram(sym_level), x, y, bad = 0, c = ram(sym_cell) * 16 + ram(sym_cell + 1);
+    if (L < 0 || L > 4) { printf("ERR t=%.3f CHECKMAP：關卡編號 %d 不對\n", now(), L); errors++; return; }
+    for (y = 0; y < 8; y++) for (x = 0; x < 16; x++) {
+        char m = lv_map[L][y][x];
+        if (m == 'S' || m == 'G' || m == 'H' || ((x << 4) | y) == (((c >> 4) << 4) | (c & 15))) continue;
+        if (pix(x, y) != (m == '#')) bad++;
+    }
+    if (bad) {
+        printf("ERR t=%.3f CHECKMAP 第 %d 關：點矩陣有 %d 個點和地圖不一樣（畫面方向錯了？）\n", now(), L + 1, bad);
+        for (y = 0; y < 8; y++) {
+            printf("     地圖 |%s|  畫面 |", lv_map[L][y]);
+            for (x = 0; x < 16; x++) putchar(pix(x, y) ? '#' : '.');
+            printf("|\n");
+        }
+        errors++;
+    } else printf("CHECK t=%7.3f 第 %d 關的點矩陣畫面和地圖一致（128 點）\n", now(), L + 1);
+}
+/* 球的格子在 [x0,x1] × [y0,y1]，而且點矩陣上那一格真的在閃（球亮 6 暗 2 個 frame） */
+static void expect_ball(int *a)
+{
+    int cx = ram(sym_cell), cy = ram(sym_cell + 1), n = (cx >= 0 && cx < 16 && cy >= 0 && cy < 8) ? blink_cnt[cx][cy] : 0;
+    if (cx < a[0] || cx > a[1] || cy < a[2] || cy > a[3]) {
+        printf("ERR t=%.3f EXPECT：球在 (%d,%d)，應該在 x %d～%d、y %d～%d（傾斜方向錯了？）\n", now(), cx, cy, a[0], a[1], a[2], a[3]);
+        errors++;
+    } else if (n < 2) {
+        printf("ERR t=%.3f EXPECT：球的格子是 (%d,%d)，但點矩陣上那一點沒有在閃（畫面方向錯了？）\n", now(), cx, cy);
+        errors++;
+    } else printf("CHECK t=%7.3f 球在 (%d,%d)，點矩陣上那一點也在閃 → 方向正確\n", now(), cx, cy);
+    memset(blink_cnt, 0, sizeof blink_cnt);
+}
+
 int main(int argc, char **argv)
 {
     static unsigned char xdata[256];
@@ -378,14 +484,17 @@ int main(int argc, char **argv)
     FILE *f;
     if (argc < 4) { printf("用法：sim main.hex main.map 情境檔 [秒數]\n"); return 1; }
     load_map(argv[2]);
+    load_levels(getenv("LEVELS") ? getenv("LEVELS") : "test/scenarios/levels.txt");
     f = fopen(argv[3], "r");
     if (f) {
         char line[256];
         while (nsc < MAXSC && fgets(line, sizeof line, f)) {
             char a[16] = ""; double t; int n;
             if (line[0] == '#' || line[0] == '\n') continue;
-            n = sscanf(line, "%lf %7s %15s", &t, sc_cmd[nsc], a);
+            n = sscanf(line, "%lf %9s %15s %d %d %d", &t, sc_cmd[nsc], a, &sc_a[nsc][1], &sc_a[nsc][2], &sc_a[nsc][3]);
             if (n < 2) continue;
+            sc_a[nsc][0] = atoi(a);
+            strcpy(sc_name[nsc], a);
             sc_t[nsc] = t; sc_arg[nsc] = (!strcmp(sc_cmd[nsc], "RX")) ? a[0] : atoi(a);
             nsc++;
         }
@@ -417,8 +526,10 @@ int main(int argc, char **argv)
         /* 情境事件 */
         while (sc_next < nsc && sc_t[sc_next] <= now()) {
             char *c = sc_cmd[sc_next]; int a = sc_arg[sc_next];
-            if (!strcmp(c, "AX")) ax = a;
-            else if (!strcmp(c, "AY")) ay = a;
+            if (!strcmp(c, "TX")) { tx = a; printf("EVENT t=%7.3f 板子往%s傾斜 %d\n", now(), a >= 0 ? "右" : "左", a < 0 ? -a : a); }
+            else if (!strcmp(c, "TY")) { ty = a; printf("EVENT t=%7.3f 板子往%s傾斜 %d\n", now(), a >= 0 ? "下" : "上", a < 0 ? -a : a); }
+            else if (!strcmp(c, "CHECKMAP")) check_map();
+            else if (!strcmp(c, "EXPECT")) expect_ball(sc_a[sc_next]);
             else if (!strcmp(c, "POT")) pot = a;
             else if (!strcmp(c, "IR")) ir = a;
             else if (!strcmp(c, "INT0")) { cpu.mSFR[REG_TCON] |= TCONMASK_IE0; printf("EVENT t=%7.3f 按 INT0\n", now()); }
@@ -427,8 +538,9 @@ int main(int argc, char **argv)
                 cpu.mSFR[REG_SBUF] = (unsigned char)a; cpu.mSFR[REG_SCON] |= 0x01; cpu.serial_interrupt_trigger = 1;
                 printf("EVENT t=%7.3f 電腦送出 '%c'\n", now(), a);
             }
-            else if (!strcmp(c, "AUTO")) { autopilot = a; if (!a) { ax = 0; ay = 0; } }
+            else if (!strcmp(c, "AUTO")) { autopilot = a; if (!a) { tx = 0; ty = 0; } }
             else if (!strcmp(c, "SNAP")) snap();
+            else if (!strcmp(c, "OLED")) oled_dump(sc_name[sc_next]);
             else { printf("情境指令看不懂：%s\n", c); }
             sc_next++;
         }
@@ -441,7 +553,7 @@ int main(int argc, char **argv)
         if (now() >= next_snap) {
             int s = ram(sym_state), L = ram(sym_level);
             next_snap += 0.01;
-            if (autopilot) { if (s == 3) autopilot_step(); else { ax = 0; ay = 0; } }
+            if (autopilot) { if (s == 3) autopilot_step(); else { tx = 0; ty = 0; } }
             if (s != last_state || (s == 2 && L != last_level)) {
                 printf("STATE t=%7.3f %s", now(), (s >= 0 && s < 8) ? stname[s] : "?");
                 if (sym_level >= 0) printf("  關卡 %d", L + 1);

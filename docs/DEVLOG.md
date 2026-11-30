@@ -19,6 +19,34 @@
 
 ---
 
+### 2026-11-30 13:10　[M2] 依課堂範例修正點矩陣與 MPU6050 方向，模擬器加入硬體方向測試
+- **做了什麼**：使用者要求「重點測試硬體方向（點矩陣、OLED 等有方向性的 slave），參考 Google Drive 的課堂程式」
+  - 讀課堂範例：Module2 matrix（`main.c`、`write7219.c`、`header7219.h`）、Module3 OLED、Module3 OLED_MPU6050 練習 `main.c`
+  - 逐項比對初始化、腳位、寫入順序，找到 **2 個方向問題並修正**：
+    1. **點矩陣行列對調**：課堂範例 `Writesingle7219(1, i, hi[...])` 的 digit i 是由左到右的第 i **欄**，一個 byte 是一欄的 8 個點。我們 M1 以來都當成「digit = 行」，實機會看到迷宮轉 90 度。`matrix_fb` 改成一個 byte 一欄（`fb[x]`），關卡資料、`game.asm` 的 `px_sel`、`max7219.c` 的 `matrix_flush` 一起改
+    2. **MPU6050 X、Y 軸對調**：練習程式是 `ax = -accel_data[1]; ay = accel_data[0];`（畫面右 = −Y、畫面下 = +X）。M1 寫成 X→右、Y→下，實機上往右傾球會往上下跑。`board.h` 新增 `TILT_X_AXIS`／`TILT_Y_AXIS`，`game.asm` 改查表 `tilt_reg`
+  - 一致的部分：OLED 初始化序列、A1 + C8 方向、SH1106 的 +2 欄偏移都和課堂一樣；字型 34 個字逐一畫出來看過都是正的；近端那片點矩陣在左邊（`MATRIX_NEAR_IS_LEFT = 1`）和範例一樣
+  - **模擬器改成照課堂接法模擬硬體**（以前是照我們自己的假設，所以抓不到方向錯）：點矩陣 digit = 欄、MPU6050 依「板子往哪邊放低」換算兩軸讀值、OLED 照 SH1106 132 欄模擬
+  - 新情境 `test/scenarios/orient.txt`（加進 `make sim`）：
+    - `CHECKMAP`：5 關點矩陣「實際看到的畫面」和 `tools/maze.py` 的文字地圖逐點比對
+    - `EXPECT`：板子往右、下、左、上放低，球的格子和點矩陣上「在閃的點」都要往對的方向
+    - `OLED`：方向設定要和課堂一樣、不能寫到看不到的欄，畫面存成圖（`docs/img/oled_sim.png`）
+  - `test/ref/main_ref.c`（C 參考版）同步改成新格式
+- **改了哪些檔案**：`inc/board.h`（點矩陣 3 個方向設定、MPU 軸設定）、`inc/max7219.h`（`MX_ROWBIT`、`MX_COL`）、`src/max7219.c`、`src/main.c`（`tilt_reg`、`tilt_neg`、`row_bit` 常數表給組語讀）、`src/game.asm`、`tools/maze.py`、`src/levels.c`（重新產生）、`inc/levels.h`、`test/sim/sim.c`、`test/ref/main_ref.c`、`test/scenarios/orient.txt`、`test/scenarios/levels.txt`（新）、`makefile`、文件（`SCHOOL_TEST.md` 新增 3-0 方向檢查、`WIRING.md`、`SPEC.md`、`test/README.md`）
+- **編譯結果**：成功、0 警告；**ROM 4038 / 4096**（剩 58）；**Stack starts at 0x53**
+- **模擬器測試**（組語版和 C 參考版都跑，結果相同）：
+  | 情境 | 結果 |
+  |---|---|
+  | `full_run` | `END C=5 T=0428`（和修正前相同） |
+  | `events`、`timeup` | 通過 |
+  | `orient` | 5 關畫面和地圖一致；4 個方向的傾斜都正確；OLED 3 個畫面（標題、遊戲中、暫停）方向正確 |
+  - 堆疊最深 0x6B，錯誤 0
+- **實機測試**：未測。只編譯過＋模擬器測過
+- **遇到的問題**：課堂 matrix 範例的圖案（H、I）上下對稱，**看不出 byte 的哪一個 bit 在最上面**，`MATRIX_BIT0_IS_TOP = 1` 是推測。另外假設點矩陣模組和 OLED 擺同一個方向
+- **需要使用者或聊天端 Claude 決定的事**：實機先做 `SCHOOL_TEST.md` 3-0 的 5 項方向檢查；不對時照表改 `board.h` 一行就好。M1 測試版（`m1-hwtest`）是修正前的版本，方向會不對，屬於預期
+- **下一步**：等實機方向檢查結果
+- **commit**：f34c212（程式修正）、本筆之後的「模擬器照課堂接法模擬硬體方向」（測試與文件）
+
 ### 2026-11-30 09:50　[M2～M7] 遊戲完成（組合語言版），ROM 4043 / 4096，模擬器全部通過
 - **做了什麼**：
   - 先寫完整規格 `docs/SPEC.md`，用 7 題選擇題讓使用者確認（Q1～Q7 全選推薦：5 關、陷阱洞開局快閃 2 秒後隱藏、3 命同關重來、旋鈕選三段模式、INT1 標題選關／遊戲中重來、排行榜過關數優先再比時間、熱感應必做／自訂迷宮看空間）

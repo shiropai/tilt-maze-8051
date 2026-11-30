@@ -74,11 +74,13 @@ ref:
 	cd $(REF_DIR) && $(CC) --code-size 8192 --iram-size 256 main_ref.rel $(patsubst %.c,%.rel,$(filter-out main.c,$(cur_src)))
 	packihx $(REF_DIR)/main_ref.ihx > ref.hex
 
-# make sim：編譯模擬器，跑三個情境（需要 gcc）。任何一個情境有錯誤就失敗
+# make sim：編譯模擬器，跑四個情境（orient = 硬體方向檢查）（需要 gcc）。任何一個情境有錯誤就失敗
 SIM=obj/sim
 sim: all
 	gcc -O2 -w -o $(SIM) test/sim/sim.c test/sim/emu/core.c test/sim/emu/opcodes.c test/sim/emu/disasm.c
 	$(SIM) main.hex obj/main.map test/scenarios/full_run.txt 135 > obj/full_run.log
 	$(SIM) main.hex obj/main.map test/scenarios/events.txt 58 > obj/events.log
 	$(SIM) main.hex obj/main.map test/scenarios/timeup.txt 48 > obj/timeup.log
+	$(SIM) main.hex obj/main.map test/scenarios/orient.txt 18 > obj/orient.log
 	@grep -h "^STAT PC\|^UART.*END" obj/full_run.log obj/events.log obj/timeup.log
+	@grep -c "^CHECK" obj/orient.log

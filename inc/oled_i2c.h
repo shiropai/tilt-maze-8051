@@ -1,4 +1,5 @@
-/* oled_i2c.h — SSD1306 128x64 OLED（I2C），精簡自課堂實驗（ExploreEmbedded，BSD license） */
+/* oled_i2c.h — 128x64 OLED（I2C），精簡自課堂實驗（ExploreEmbedded，BSD license）
+ * 講義 Topic 3：晶片是 SSD1305（132 欄 RAM），指令和 SSD1306 相容，所以沿用 SSD1306_* 名稱 */
 #ifndef _OLED_I2C_H_
 #define _OLED_I2C_H_
 

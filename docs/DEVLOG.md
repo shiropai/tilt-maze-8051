@@ -19,6 +19,22 @@
 
 ---
 
+### 2026-11-30 17:20　[M2] 用 eeclass 講義再比對一次：點矩陣上下確認、OLED 晶片是 SSD1305
+- **做了什麼**：使用者在 Claude 桌面 app 的內建瀏覽器開了 eeclass「微處理機系統」的上課教材，逐份讀講義和程式比對（只讀，沒有在網站上操作）
+  - **Topic 2（MAX7219）**：第 12 頁「Displaying "Hi"」表格把 **LSB 畫在最上面一行**，0xFA 那兩欄是「i」、點在上面 → 確認 `MATRIX_BIT0_IS_TOP = 1`，上一筆「上下是推測」的疑點解決。第 16 頁：串接時先送的資料到最遠那片 → 和 `matrix_write_both` 一致。`sendbyte` 先送 MSB、先送位址再送資料 → 和驅動一致
+  - **Topic 3（I2C、OLED、MPU6050）**：OLED 晶片是 **SSD1305**（不是 SH1106），132×64 RAM、第 14 頁寫「Pixels 2 to 129 are displayed」、bit0 在每個 page 的最上面、A0/A1 C0/C8 翻轉、位址 0x78 → 程式的 +2 偏移、A1+C8、字型方向都對。範例照片 AZ ≈ 17446（±2g 時 1g ≈ 16384）→ 只讀高位元組時 1g ≈ 64，和程式一致
+  - **Topic 5（UART）**：講義用 SMOD = 1、TH1 = 250；程式用 SMOD = 0、TH1 = 0xFD，兩者在 11.0592 MHz 都是 9600 bps，不用改
+  - **Topic 7（IR、MCP3202）**：手越近電壓越高；遊戲的揮手判斷取差值的絕對值，方向不影響。MCP3202 的 3 個 byte 傳輸方式和驅動一致
+  - **Topic 1、10**：LED 在 P1、低電位亮（一致）；P1.5～P1.7 也是 ISP 燒錄腳，LED 本來就在 P1，不影響
+  - **接線差異（不是錯誤）**：Topic 2 七段實驗是 `LOAD = P2_1`、`DIN = P2_2`，本專題照 IR 實驗用 `DIN = P2_1`、`CS = P2_4`。寫進 `WIRING.md` 提醒要照接線表接
+  - Topic 9（外部中斷、PWM）的附件是 60 MB 的 pptx，瀏覽器沒辦法直接看，這次沒有比對
+- **改了哪些檔案**：只改註解和文件：`inc/board.h`、`inc/oled_i2c.h`、`src/oled_i2c.c`、`test/sim/sim.c`（SH1106 → SSD1305）、`docs/WIRING.md`、`docs/SCHOOL_TEST.md`、`docs/SPEC.md`、`test/README.md`
+- **編譯結果**：成功、0 警告；4038 / 4096；Stack 0x53；`main.hex` 和上一版完全相同（程式沒變）
+- **模擬器測試**：`make sim` 四個情境全部通過（`END C=5 T=0428`、orient 13 項檢查）
+- **實機測試**：未測
+- **需要使用者或聊天端 Claude 決定的事**：無。實機照 `SCHOOL_TEST.md` 3-0 檢查方向
+- **commit**：見本次 `[M2] 依 eeclass 講義確認點矩陣上下與 OLED 晶片`
+
 ### 2026-11-30 13:10　[M2] 依課堂範例修正點矩陣與 MPU6050 方向，模擬器加入硬體方向測試
 - **做了什麼**：使用者要求「重點測試硬體方向（點矩陣、OLED 等有方向性的 slave），參考 Google Drive 的課堂程式」
   - 讀課堂範例：Module2 matrix（`main.c`、`write7219.c`、`header7219.h`）、Module3 OLED、Module3 OLED_MPU6050 練習 `main.c`

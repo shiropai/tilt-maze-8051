@@ -80,7 +80,7 @@ void OLED_Clear(void)
     }
 }
 
-/* 課堂版本會把 column + 2（模組可能是 SH1106 的 132 欄），保留原樣 */
+/* 課堂版本會把 column + 2：講義 Topic 3 p.14，SSD1305 有 132 欄（SEG0～131），模組只顯示第 2～129 欄 */
 void OLED_SetCursor(uint8_t lineNumber, uint8_t cursorPosition)
 {
     cursorPosition = cursorPosition + 2;

@@ -36,8 +36,8 @@ RAM256=1 obj/sim ref.hex obj/ref/main_ref.map test/scenarios/full_run.txt 135   
 
 模擬器的點矩陣、OLED、MPU6050 是照課堂範例的接法模擬的，所以「模擬器上方向對」= 「接法和課堂一樣時，實機方向對」：
 
-- **點矩陣**（Module2 matrix）：MAX7219 的 digit 1..8 = 由左到右的 8 欄；近端那片（DIN 接 8051）在左；bit0 在最上面（這點課堂範例看不出來，是推測）
-- **OLED**（Module3）：SH1106，132 欄 RAM 只看得到第 2～129 欄；初始化要送 A1 + C8（和課堂一樣）字才是正的
+- **點矩陣**（Module2 matrix）：MAX7219 的 digit 1..8 = 由左到右的 8 欄；近端那片（DIN 接 8051）在左；bit0 在最上面（講義 Topic 2 p.12「Displaying Hi」）
+- **OLED**（Module3）：SSD1305（講義 Topic 3），132 欄 RAM 只看得到第 2～129 欄；初始化要送 A1 + C8（和課堂一樣）字才是正的
 - **MPU6050**（Module3 OLED_MPU6050 練習）：畫面往右 = −Y 軸、畫面往下 = +X 軸。情境檔用 `TX`／`TY` 描述「板子往哪邊放低」，模擬器自己換算成兩個軸的讀值
 
 | 情境指令 | 意思 |

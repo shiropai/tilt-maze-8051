@@ -2,7 +2,7 @@
  *
  * 沿用 Project 3 的模擬器架構：用 emu8051（Jari Komppa，MIT 授權，見 emu/LICENSE）執行 main.hex，
  * 並在腳位上接上用軟體模擬的元件（接法和 inc/board.h 相同）：
- *   P0.0/P0.1  I2C：OLED（0x78，SH1106 132 欄，畫面是第 2～129 欄）、MPU6050（0xD0）
+ *   P0.0/P0.1  I2C：OLED（0x78，SSD1305 132 欄（講義 Topic 3），畫面是第 2～129 欄）、MPU6050（0xD0）
  *
  * 硬體「方向」照課堂範例建模（2026-11-30），用來抓畫面轉向、軸向寫錯的問題：
  *   點矩陣：digit 1..8 = 一片的第 1..8 欄（digit 1 在最左），近端那片在左，bit0 = 最上面一點
@@ -107,7 +107,7 @@ enum { IDLE, ADDR, WR, RD };
 static int st = IDLE, wbit, rbit, dev, to_read, master_ack, acked;
 static unsigned char sh, rbyte;
 
-static unsigned char oram[8][132];                /* SH1106：132 欄，模組只看得到第 2～129 欄 */
+static unsigned char oram[8][132];                /* SSD1305：132 欄，模組只看得到第 2～129 欄 */
 static int o_ctrl, o_co, o_dc, o_args, o_page, o_col, o_on, o_a1, o_c8, oled_bytes, o_hidden;
 static unsigned char o_cmd;
 static void oled_byte(unsigned char b)
@@ -305,8 +305,8 @@ static void oled_dump(const char *name)
                o_a1 ? "A1" : "A0", o_c8 ? "C8" : "C0", !o_a1 && !o_c8 ? "倒過來" : !o_a1 ? "左右鏡像" : "上下顛倒");
         errors++;
     }
-    used = o_hidden;                       /* SH1106 的 RAM 有 132 欄，模組只接到第 2～129 欄 */
-    if (used) { printf("ERR t=%.3f OLED 有 %d 個 byte 寫在看不到的第 0、1、130、131 欄（SH1106 偏移沒算對）\n", now(), used); errors++; }
+    used = o_hidden;                       /* SSD1305 的 RAM 有 132 欄，模組只接到第 2～129 欄 */
+    if (used) { printf("ERR t=%.3f OLED 有 %d 個 byte 寫在看不到的第 0、1、130、131 欄（+2 偏移沒算對）\n", now(), used); errors++; }
     snprintf(fn, sizeof fn, "obj/oled_%s.pgm", name);
     f = fopen(fn, "wb");
     if (!f) return;

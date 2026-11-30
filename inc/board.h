@@ -27,7 +27,8 @@
 
 /* ---------------- I2C 匯流排：MPU6050 + OLED 共用 --------------------------
  * 兩個實驗（OLED_MPU6050）都用 P0_0 / P0_1，位址不衝突：
- *   MPU6050 = 0xD0 (0x68 << 1)，OLED SSD1306 = 0x78 (0x3C << 1)
+ *   MPU6050 = 0xD0 (0x68 << 1)，OLED = 0x78 (0x3C << 1)
+ *   OLED 晶片依講義 Topic 3 是 SSD1305（132x64 RAM，模組只接第 2～129 欄），指令和 SSD1306 相容
  * 注意：七段實驗的 3x3 鍵盤也接在 P0，本專題不使用鍵盤。 */
 #define SCL                 P0_0
 #define SDA                 P0_1
@@ -59,13 +60,14 @@
  *   - MAX7219 的 digit 1..8 = 一片裡的「第 1..8 欄」（不是行！），digit 1 在最左邊
  *     （範例的 hi[] 每個 byte 是一欄，Writesingle7219(1, i, hi[shift + i - 1]) 由左往右排）
  *   - Writesingle7219(1, ...) = 近端那片（DIN 直接接 8051）= 左邊；(2, ...) = 遠端 = 右邊
- *   - 一個 byte 的 8 個 bit = 那一欄的 8 個點。哪一個 bit 在最上面，範例的圖案（H、I 上下對稱）
- *     看不出來 → MATRIX_BIT0_IS_TOP 是推測值（待實機確認：第 1 關起點應該在左上角）
+ *   - 一個 byte 的 8 個 bit = 那一欄的 8 個點，bit0（LSB）在最上面：講義 Topic 2 第 12 頁
+ *     「Displaying "Hi"」的表格把 LSB 畫在最上面一行，0xFA 那兩欄是 i（點在上面）→ MATRIX_BIT0_IS_TOP = 1
+ *   - 講義第 16 頁：串接時先送的資料到最遠那片（其他片送 no-op），和 matrix_write_both 一樣
  * 實機畫面不對時，只改下面這 3 個設定，不用重接線：
  *   左右兩片對調 → MATRIX_NEAR_IS_LEFT；每片左右鏡像 → MATRIX_COL_REVERSED；上下顛倒 → MATRIX_BIT0_IS_TOP */
 #define MATRIX_NEAR_IS_LEFT 1       /* 1 = 近端那片在左邊（課堂範例）           */
 #define MATRIX_COL_REVERSED 0       /* 0 = digit 1 是最左欄（課堂範例）          */
-#define MATRIX_BIT0_IS_TOP  1       /* 1 = bit0 是最上面那一點（推測，待確認）   */
+#define MATRIX_BIT0_IS_TOP  1       /* 1 = bit0 是最上面那一點（講義 Topic 2 p.12）*/
 #define MATRIX_W            16
 #define MATRIX_H            8
 

@@ -16,7 +16,7 @@
 ### 小修正（順手做，不用單獨 commit）
 - [x] `inc/oled_i2c.h`：`OLED_DisplayChar` 的註解還寫「小寫會轉大寫」，已經不是這樣了，改成「不在 FONT_CHARS 裡的字顯示空白」→ 3e42ee3
 - [x] `src/oled_i2c.c`：`index` 用 8 位元算 `× 5`，所以字型**最多 51 個字**（51 × 5 = 255）。在 `font.h` 註解寫上這個上限，免得之後加字時默默溢位 → 3e42ee3
-- [x] 打一個 git tag `m1-hwtest` 標在目前的 M1 測試版，push tag。之後 M2 改動 `main.c` 後，使用者在學校仍可以 `git checkout m1-hwtest` 燒錄測試版 → 雲端的 Claude Code 只能 push 開發分支，push tag 被擋（HTTP 403）。請使用者在 Mac 上執行 `git tag m1-hwtest 5b4ba7a && git push origin m1-hwtest`（SCHOOL_TEST 第 2 步已寫怎麼切換）
+- [x] 打一個 git tag `m1-hwtest` 標在目前的 M1 測試版，push tag。之後 M2 改動 `main.c` 後，使用者在學校仍可以 `git checkout m1-hwtest` 燒錄測試版 → tag 標在 5b4ba7a，2026-11-30 從使用者的 Mac push 到 GitHub（雲端不能 push tag）。SCHOOL_TEST 第 2 步已寫怎麼切換
 
 ### 下一步
 - [ ] **M1 實機測試還沒做，這是目前最大的風險**（OLED、MPU6050 改成查表後都只編譯過）。提醒使用者去學校時優先跑 `SCHOOL_TEST.md`（已提醒；SCHOOL_TEST 第 2 步開頭也寫了「建議先跑 M1」）

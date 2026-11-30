@@ -2,15 +2,13 @@
 #include "board.h"
 #include "sys.h"
 
-#define DEBOUNCE_MS   150
-#define UART_RX_SIZE  8               /* 必須是 2 的次方 */
+#define DEBOUNCE_MS   150             /* 要放得進 uint8_t（< 256） */
 
 /* ---- Timer0 時基 ---- */
 static volatile uint16_t ms_count;
-static volatile uint8_t  sub_ms;      /* 0..3，4 × 250 us = 1 ms */
 
 /* ---- LED PWM ---- */
-static volatile uint8_t  pwm_phase;   /* 0..15 */
+static volatile uint8_t  pwm_phase;   /* 0..15；低 2 位同時當 1 ms 的分頻（4 × 250 us = 1 ms） */
 static volatile uint8_t  led_mask;
 static volatile uint8_t  led_duty;    /* 0..16 */
 
@@ -22,13 +20,16 @@ static volatile uint8_t  bz_div;
 /* ---- 按鍵 ---- */
 volatile __bit evt_pause;
 volatile __bit evt_select;
-static volatile uint8_t  last_int0_ms;  /* 只存低 8 位：去彈跳 150 ms < 256 ms，差值仍正確 */
-static volatile uint8_t  last_int1_ms;
+/* 去彈跳倒數（ms）：按下後 150 ms 內的中斷都不算。Timer0 每 1 ms 減 1。
+ * M1 原本存「上次按鍵時間」的低 8 位再相減，但 ms 每 256 ms 繞一圈，過一陣子再按時差值變成亂數，
+ * 約六成的按鍵會被誤判成彈跳而漏掉（模擬器測出來的），所以改成倒數。 */
+static volatile uint8_t db_int0, db_int1;
 
 /* ---- UART ---- */
+/* 接收只留最後一個字元：遊戲迴圈每圈都會讀，而且電腦端指令只有一個字（s / p / r），
+ * 不需要環形緩衝區（省 9 bytes RAM，128 bytes 的 RAM 不夠堆疊用） */
 static volatile __bit   tx_ready;
-static volatile uint8_t rx_buf[UART_RX_SIZE];
-static volatile uint8_t rx_head, rx_tail;
+static volatile uint8_t rx_ch;
 
 void sys_init(void)
 {
@@ -58,9 +59,6 @@ void sys_init(void)
     EA  = 1;
 }
 
-/* 10 的次方表：七段和 OLED 顯示數字共用（用減法取位數，避免連結除法函式庫） */
-__code const uint16_t pow10_tbl[5] = {1, 10, 100, 1000, 10000};
-
 uint16_t sys_ms(void)
 {
     uint16_t t;
@@ -88,26 +86,27 @@ void timer0_isr(void) __interrupt(1)
         BUZZER = 0;
     }
 
-    /* 1 ms 計數 */
-    if (++sub_ms >= 4) {
-        sub_ms = 0;
+    /* 1 ms 計數（pwm_phase 每 4 次中斷低 2 位回到 0） */
+    if ((pwm_phase & 3) == 0) {
         ms_count++;
         if (bz_ms) bz_ms--;
+        if (db_int0) db_int0--;
+        if (db_int1) db_int1--;
     }
 }
 
 void int0_isr(void) __interrupt(0)
 {
-    if ((uint8_t)((uint8_t)ms_count - last_int0_ms) > DEBOUNCE_MS) {
-        last_int0_ms = (uint8_t)ms_count;
+    if (!db_int0) {
+        db_int0 = DEBOUNCE_MS;
         evt_pause = 1;
     }
 }
 
 void int1_isr(void) __interrupt(2)
 {
-    if ((uint8_t)((uint8_t)ms_count - last_int1_ms) > DEBOUNCE_MS) {
-        last_int1_ms = (uint8_t)ms_count;
+    if (!db_int1) {
+        db_int1 = DEBOUNCE_MS;
         evt_select = 1;
     }
 }
@@ -115,11 +114,7 @@ void int1_isr(void) __interrupt(2)
 void uart_isr(void) __interrupt(4)
 {
     if (RI) {
-        uint8_t next = (rx_head + 1) & (UART_RX_SIZE - 1);
-        if (next != rx_tail) {        /* 滿了就丟掉 */
-            rx_buf[rx_head] = SBUF;
-            rx_head = next;
-        }
+        rx_ch = SBUF;
         RI = 0;
     }
     if (TI) {
@@ -133,12 +128,11 @@ void uart_isr(void) __interrupt(4)
 void led_set(uint8_t mask, uint8_t duty)
 {
     led_mask = mask;
-    led_duty = (duty > 16) ? 16 : duty;
+    led_duty = duty;                  /* 呼叫端保證 0..16 */
 }
 
 void buzzer_beep(uint8_t half_period, uint16_t duration_ms)
 {
-    if (half_period == 0) half_period = 1;
     ET0 = 0;
     bz_half = half_period;
     bz_div  = half_period;
@@ -155,24 +149,12 @@ void uart_putc(char c)
     SBUF = c;
 }
 
-/* 參數用 __code 指標（2 bytes），不用通用指標（3 bytes + 連結 _gptrget）。
- * 只能傳字串常數（存在 flash），不能傳 RAM 裡的陣列。 */
-void uart_puts(__code const char *s)
-{
-    while (*s)
-        uart_putc(*s++);
-}
-
-uint8_t uart_available(void)
-{
-    return (uint8_t)((rx_head - rx_tail) & (UART_RX_SIZE - 1));
-}
-
 char uart_getc(void)
 {
     char c;
-    if (rx_head == rx_tail) return 0;
-    c = rx_buf[rx_tail];
-    rx_tail = (rx_tail + 1) & (UART_RX_SIZE - 1);
+    ES = 0;                           /* 讀和清要一起做，中間不能被 UART 中斷插進來 */
+    c = rx_ch;
+    rx_ch = 0;
+    ES = 1;
     return c;
 }

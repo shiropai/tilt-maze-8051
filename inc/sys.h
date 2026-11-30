@@ -22,24 +22,19 @@ void uart_isr(void)   __interrupt(4);
 void     sys_init(void);
 uint16_t sys_ms(void);                 /* 開機後的毫秒數（每 65.5 s 溢位一次，用差值比較） */
 
-/* 10 的次方表 {1, 10, 100, 1000, 10000}：取十進位數字用，不用 / 和 % */
-extern __code const uint16_t pow10_tbl[5];
-
 /* ---- 按鍵事件：中斷裡設為 1（已去彈跳），主程式讀完自己清 0 ---- */
 extern volatile __bit evt_pause;
 extern volatile __bit evt_select;
 
-/* ---- LED 軟體 PWM：mask 決定哪幾顆亮，duty = 0..16 決定亮度 ---- */
+/* ---- LED 軟體 PWM：mask 決定哪幾顆亮，duty = 0..16 決定亮度（不檢查範圍） ---- */
 void led_set(uint8_t mask, uint8_t duty);
 
-/* ---- 蜂鳴器：half_period 以 250 us 為單位（1 → 2 kHz、2 → 1 kHz、4 → 500 Hz） ---- */
+/* ---- 蜂鳴器：half_period 以 250 us 為單位（1 → 2 kHz、2 → 1 kHz、4 → 500 Hz），不可為 0 ---- */
 void buzzer_beep(uint8_t half_period, uint16_t duration_ms);
 
 /* ---- UART 9600 8N1 ---- */
 void    uart_putc(char c);
-void    uart_puts(__code const char *s);   /* 只接受字串常數 */
-/* uart_put_uint / uart_put_int 目前沒用到，為了 4 KB flash 先刪除；M6 傳成績時再加回 */
-uint8_t uart_available(void);
-char    uart_getc(void);              /* 沒資料時回傳 0 */
+/* 字串、數字的輸出在 main.c 的 out_str()（和 OLED 共用同一套樣板），uart_puts 已刪除（省 flash） */
+char    uart_getc(void);              /* 回傳最後收到的字元並清掉；沒有新資料時回傳 0（uart_available 已刪除） */
 
 #endif

@@ -2,10 +2,11 @@
  *
  * 注意：MAX7219 不管 CS 是高是低都會把 CLK 上的資料移進移位暫存器，
  * 只有在 CS（LOAD）上升時才鎖存。所以和 MCP3202 共用 CLK/DIN 沒關係：
- * 下一次寫 MAX7219 時會先把舊資料完整推出去，再拉高 CS 鎖存。 */
+ * 下一次寫 MAX7219 時會先把舊資料完整推出去，再拉高 CS 鎖存。
+ *
+ * M2 起的改動（為了塞進 4 KB）：初始化改查表、刪掉 matrix_set_pixel 和 seg_show_uint。 */
 #include "board.h"
 #include "max7219.h"
-#include "sys.h"            /* pow10_tbl */
 
 static void bus_send_byte(uint8_t b)
 {
@@ -38,6 +39,16 @@ static void seg_write_reg(uint8_t addr, uint8_t dat)
     CS_SEG = 1;
 }
 
+/* 初始化表：{暫存器, 點矩陣的值, 七段的值}，內容和課堂版本逐行寫的相同，改成查表省 flash。
+ * 點矩陣：不解碼、掃 8 行、亮度 2；七段：Code-B 解碼（直接送 0~9）、掃 SEG_DIGITS 位、亮度 4 */
+__code static const uint8_t max_init_tbl[] = {
+    MAX7219_SHUT_DOWN,    0x01, 0x01,
+    MAX7219_DISPLAY_TEST, 0x00, 0x00,
+    MAX7219_DECODE_MODE,  0x00, 0xFF,
+    MAX7219_SCAN_LIMIT,   0x07, SEG_DIGITS - 1,
+    MAX7219_INTENSITY,    0x02, 0x04,
+};
+
 void max7219_init(void)
 {
     uint8_t i;
@@ -47,21 +58,11 @@ void max7219_init(void)
     CS_ADC    = 1;
     BUS_CLK   = 0;
 
-    /* 點矩陣：不解碼、掃 8 行、亮度低一點（比較不刺眼，也比較省電） */
-    matrix_write_both(MAX7219_SHUT_DOWN,    0x01, 0x01);
-    matrix_write_both(MAX7219_DISPLAY_TEST, 0x00, 0x00);
-    matrix_write_both(MAX7219_DECODE_MODE,  0x00, 0x00);
-    matrix_write_both(MAX7219_SCAN_LIMIT,   0x07, 0x07);
-    matrix_write_both(MAX7219_INTENSITY,    0x02, 0x02);
-    for (i = 1; i <= 8; i++)
-        matrix_write_both(i, 0x00, 0x00);
-
-    /* 七段：Code-B 解碼，直接送 0~9 */
-    seg_write_reg(MAX7219_SHUT_DOWN,    0x01);
-    seg_write_reg(MAX7219_DISPLAY_TEST, 0x00);
-    seg_write_reg(MAX7219_DECODE_MODE,  0xFF);
-    seg_write_reg(MAX7219_SCAN_LIMIT,   SEG_DIGITS - 1);
-    seg_write_reg(MAX7219_INTENSITY,    0x04);
+    for (i = 0; i < sizeof(max_init_tbl); i += 3) {
+        matrix_write_both(max_init_tbl[i], max_init_tbl[i + 1], max_init_tbl[i + 1]);
+        seg_write_reg(max_init_tbl[i], max_init_tbl[i + 2]);
+    }
+    matrix_flush();             /* matrix_fb 開機時是 0（SDCC 啟動程式會清 RAM）→ 點矩陣全暗 */
     seg_clear();
 }
 
@@ -72,12 +73,6 @@ void matrix_clear_fb(void)
     uint8_t i;
     for (i = 0; i < 16; i++)
         matrix_fb[i] = 0;
-}
-
-void matrix_set_pixel(uint8_t x, uint8_t y)
-{
-    if (x < 8) matrix_fb[y]     |= (uint8_t)(0x80 >> x);
-    else       matrix_fb[8 + y] |= (uint8_t)(0x80 >> (x - 8));
 }
 
 void matrix_flush(void)
@@ -97,18 +92,7 @@ void seg_write_digit(uint8_t digit, uint8_t value)
     seg_write_reg(digit + 1, value);
 }
 
-/* 不用 / 和 %（會連結函式庫 _divuint / _moduint，約 150 bytes）：
- * 從最高位開始，用 10 的次方「一直減」算出每一位。超過 width 位的高位會被丟掉。 */
-void seg_show_uint(uint16_t value, uint8_t first_digit, uint8_t width)
-{
-    uint8_t k = 5, d;
-    while (k--) {
-        d = 0;
-        while (value >= pow10_tbl[k]) { value -= pow10_tbl[k]; d++; }
-        if (k < width)
-            seg_write_digit(first_digit + k, d);
-    }
-}
+/* 七段顯示數字（seg_show_uint）已移到 game.asm（和 OLED、UART 共用同一個取位數的程式，省 flash） */
 
 void seg_clear(void)
 {

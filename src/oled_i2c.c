@@ -1,9 +1,9 @@
 /* oled_i2c.c — 沿用課堂實驗的初始化與游標設定。
- * 改動：初始化改查表、字串用 __code 指標、字元寫入改 burst、字型只放用得到的字（見 font.h） */
+ * 改動：初始化改查表、字元寫入改 burst、字型只放用得到的字（見 font.h）。
+ * M3 起字串與數字改由 main.c 的 out_str() 處理，這裡的 OLED_DisplayString / OLED_DisplayUInt 已刪除（省 flash）。 */
 #include "oled_i2c.h"
 #include "i2c.h"
 #include "font.h"
-#include "sys.h"            /* pow10_tbl */
 
 /* 初始化指令表（和課堂版本相同的指令與順序，只是改成查表 + 迴圈，省 flash） */
 __code static const uint8_t oled_init_cmds[] = {
@@ -66,25 +66,6 @@ void OLED_DisplayChar(uint8_t ch)
         I2C_SendByte(OledFontTable[index + i]);
     I2C_SendByte(0x00);                                 /* 字距 */
     oled_data_end();
-}
-
-/* __code 指標：只接受字串常數，比通用指標小又快（不用 _gptrget） */
-void OLED_DisplayString(__code const char *ptr)
-{
-    while (*ptr)
-        OLED_DisplayChar((uint8_t)*ptr++);
-}
-
-/* 和 seg_show_uint 一樣用 pow10_tbl 一直減，不用除法 */
-void OLED_DisplayUInt(uint16_t value, uint8_t digits)
-{
-    uint8_t k = 5, d;
-    while (k--) {
-        d = 0;
-        while (value >= pow10_tbl[k]) { value -= pow10_tbl[k]; d++; }
-        if (k < digits)
-            OLED_DisplayChar((uint8_t)('0' + d));
-    }
 }
 
 void OLED_Clear(void)

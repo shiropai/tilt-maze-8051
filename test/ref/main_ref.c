@@ -104,7 +104,9 @@ __code static const uint8_t snd_tbl[] = {
 #define TXT_CLS     "\x08"
 
 __code static const char * __code const mode_str[3] = { "EASY  ", "NORMAL", "HARD  " };
-__code static const uint8_t bit_tbl[8]   = {0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01};
+__code static const uint8_t row_bit[8]   = {MX_ROWBIT(0), MX_ROWBIT(1), MX_ROWBIT(2), MX_ROWBIT(3),
+                                             MX_ROWBIT(4), MX_ROWBIT(5), MX_ROWBIT(6), MX_ROWBIT(7)};  /* 第 y 行的位元 */
+__code static const uint8_t tilt_reg[2]  = {ACCEL_XOUT_H + 2 * TILT_X_AXIS, ACCEL_XOUT_H + 2 * TILT_Y_AXIS};
 __code static const uint8_t lives_tbl[4] = {0x00, 0x01, 0x03, 0x07};   /* 剩幾命就亮幾顆 LED */
 __code static const uint8_t lim_tbl[2]   = {MATRIX_W, MATRIX_H};
 
@@ -196,11 +198,11 @@ static void uart(__code const char *s) { to_uart = 1; out_str(s); }
 
 /* ===================== 點矩陣 ===================== */
 
-/* 格子編號 (x << 4) | y → 回傳 matrix_fb 的索引，遮罩放在 px_m */
+/* 格子編號 (x << 4) | y → 回傳 matrix_fb 的索引（第 x 行 column），遮罩放在 px_m */
 static uint8_t px_sel(uint8_t c)
 {
-    px_m = bit_tbl[(c >> 4) & 7];
-    return ((c >> 4) & 8) | (c & 7);
+    px_m = row_bit[c & 7];
+    return (uint8_t)(c >> 4);
 }
 static void px_on(uint8_t c)  { uint8_t i = px_sel(c); matrix_fb[i] |= px_m; }
 static void px_off(uint8_t c) { uint8_t i = px_sel(c); matrix_fb[i] &= (uint8_t)~px_m; }
@@ -229,7 +231,7 @@ static void render(void)
 
 static int8_t raw_tilt(uint8_t a)           /* 只讀高位元組：±2g 時 1g ≈ 64 */
 {
-    return (int8_t)readByte(MPU6050_ADDRESS, ACCEL_XOUT_H + (a << 1));
+    return (int8_t)readByte(MPU6050_ADDRESS, tilt_reg[a]);   /* 球的 x、y 各讀哪一軸見 board.h */
 }
 
 static void calibrate(void)

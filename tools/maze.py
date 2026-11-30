@@ -97,9 +97,9 @@ for i, (t, rows) in enumerate(LEVELS):
     safe = bfs(S, G, W | set(H))
     assert safe is not None, f"第 {i+1} 關：不踩洞走不到終點"
     print(f"第 {i+1} 關：最短路徑 {safe} 步（不踩洞），陷阱洞 {len(H)} 個，時間 {t} 秒")
-    fb = [0] * 16
+    fb = [0] * 16                       # fb[x] = 第 x 欄，bit y = 第 y 行（bit0 = 最上面）
     for (x, y) in W:
-        fb[(8 if x >= 8 else 0) + y] |= 0x80 >> (x & 7)
+        fb[x] |= 1 << y
     # 沒用到的陷阱洞欄位填「終點」：程式先檢查終點，所以不會誤判，也不用另外判斷「沒有洞」
     hs = [cell(h) for h in H] + [cell(G)] * (3 - len(H))
     out.append((i, t, rows, fb + [cell(S), cell(G)] + hs + [t]))
@@ -112,6 +112,8 @@ with open(os.path.join(here, "..", "src", "levels.c"), "w", encoding="utf-8") as
  * 圖例：# 牆　S 起點　G 終點　H 陷阱洞（每關開始時快閃 2 秒，之後隱藏）
  * 難度：第 1、2 關沒有洞，第 3 關 1 個、第 4 關 2 個、第 5 關 3 個；時間 60 → 35 秒。
  * 格式見 inc/levels.h。 */
+#include "board.h"
+#include "max7219.h"    /* MX_COL()：依 board.h 的 MATRIX_BIT0_IS_TOP 決定位元順序 */
 #include "levels.h"
 
 __code const uint8_t levels[LV_COUNT * LV_SIZE] = {
@@ -119,7 +121,15 @@ __code const uint8_t levels[LV_COUNT * LV_SIZE] = {
     for i, t, rows, data in out:
         f.write(f"    /* 第 {i+1} 關：時間 {t} 秒 */\n")
         for r in rows: f.write(f"    /* {r} */\n")
-        f.write("    " + ", ".join(f"0x{b:02X}" for b in data[:16]) + ",\n")
+        f.write("    " + ", ".join(f"MX_COL(0x{b:02X})" for b in data[:8]) + ",\n")
+        f.write("    " + ", ".join(f"MX_COL(0x{b:02X})" for b in data[8:16]) + ",\n")
         f.write("    " + ", ".join(f"0x{b:02X}" for b in data[16:21]) + f", {data[21]},\n")
     f.write("};\n")
 print("已寫入 src/levels.c")
+
+# 給模擬器（test/sim）用的純文字關卡圖：自動駕駛找路、CHECKMAP 比對點矩陣畫面都用這份，
+# 和 levels.c 的位元格式無關，所以可以抓出「畫面方向」寫錯的問題
+with open(os.path.join(here, "..", "test", "scenarios", "levels.txt"), "w", encoding="utf-8") as f:
+    for t, rows in LEVELS:
+        f.write("\n".join(rows) + "\n\n")
+print("已寫入 test/scenarios/levels.txt")

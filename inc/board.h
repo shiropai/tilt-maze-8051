@@ -53,11 +53,19 @@
  * 待確認：請在實機記下手遠、手近的讀值，取兩者差距的一半左右。 */
 #define IR_WAVE_DELTA       25
 
-/* ---------------- 點矩陣排列（待確認） ------------------------------------
+/* ---------------- 點矩陣排列 -----------------------------------------------
  * 兩片 8x8 左右並排成 16 x 8 的場地。x = 0..15（左→右），y = 0..7（上→下）。
- * 串接時，先送出的資料會跑到「遠端」那片。
- * MATRIX_NEAR_IS_LEFT = 1：靠近 8051（DIN 直接接的）那片在左邊。 */
-#define MATRIX_NEAR_IS_LEFT 1
+ * 依課堂 Module2 matrix 範例（main.c + write7219.c）確認的接法（2026-11-30 比對）：
+ *   - MAX7219 的 digit 1..8 = 一片裡的「第 1..8 欄」（不是行！），digit 1 在最左邊
+ *     （範例的 hi[] 每個 byte 是一欄，Writesingle7219(1, i, hi[shift + i - 1]) 由左往右排）
+ *   - Writesingle7219(1, ...) = 近端那片（DIN 直接接 8051）= 左邊；(2, ...) = 遠端 = 右邊
+ *   - 一個 byte 的 8 個 bit = 那一欄的 8 個點。哪一個 bit 在最上面，範例的圖案（H、I 上下對稱）
+ *     看不出來 → MATRIX_BIT0_IS_TOP 是推測值（待實機確認：第 1 關起點應該在左上角）
+ * 實機畫面不對時，只改下面這 3 個設定，不用重接線：
+ *   左右兩片對調 → MATRIX_NEAR_IS_LEFT；每片左右鏡像 → MATRIX_COL_REVERSED；上下顛倒 → MATRIX_BIT0_IS_TOP */
+#define MATRIX_NEAR_IS_LEFT 1       /* 1 = 近端那片在左邊（課堂範例）           */
+#define MATRIX_COL_REVERSED 0       /* 0 = digit 1 是最左欄（課堂範例）          */
+#define MATRIX_BIT0_IS_TOP  1       /* 1 = bit0 是最上面那一點（推測，待確認）   */
 #define MATRIX_W            16
 #define MATRIX_H            8
 
@@ -77,8 +85,18 @@
 /* ---------------- LED（P1，低電位點亮） ----------------------------------- */
 #define LED_PORT            P1
 
-/* ---------------- MPU6050 軸向（待確認，裝好板子後實測調整） --------------- */
-#define TILT_X_SIGN         (+1)    /* 往右傾斜時，球要往 x 增加的方向       */
-#define TILT_Y_SIGN         (-1)    /* 往前傾斜時，球要往 y 增加的方向       */
+/* ---------------- MPU6050 軸向 ---------------------------------------------
+ * 依課堂 Module3 OLED_MPU6050 練習（practice/src/main.c）的對應：
+ *     ax = -accel_data[1];   ay = accel_data[0];
+ * 也就是「畫面往右 = −（MPU 的 Y 軸讀值）」、「畫面往下 = +（MPU 的 X 軸讀值）」：MPU6050 在板子上
+ * 轉了 90 度，X、Y 要對調（2026-11-30 比對課堂範例後修正；M1 原本寫 X→x、Y→y，是錯的）。
+ * 這裡假設點矩陣擺的方向和 OLED 一樣（字是正的）。
+ *   TILT_x_AXIS：0 = MPU 的 X 軸（ACCEL_XOUT_H）、1 = MPU 的 Y 軸（ACCEL_YOUT_H）
+ *   TILT_x_SIGN：+1 / -1
+ * 實機上球往反方向跑 → 改 SIGN；球往「另一個軸」跑（往右傾卻往下滾）→ X、Y 的 AXIS 對調。 */
+#define TILT_X_AXIS         1       /* 球的 x（往右）用 MPU 的 Y 軸 */
+#define TILT_X_SIGN         (-1)    /* ax = -accel_data[1]          */
+#define TILT_Y_AXIS         0       /* 球的 y（往下）用 MPU 的 X 軸 */
+#define TILT_Y_SIGN         (+1)    /* ay = accel_data[0]           */
 
 #endif

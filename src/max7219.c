@@ -4,7 +4,9 @@
  * 只有在 CS（LOAD）上升時才鎖存。所以和 MCP3202 共用 CLK/DIN 沒關係：
  * 下一次寫 MAX7219 時會先把舊資料完整推出去，再拉高 CS 鎖存。
  *
- * M2 起的改動（為了塞進 4 KB）：初始化改查表、刪掉 matrix_set_pixel 和 seg_show_uint。 */
+ * M2 起的改動（為了塞進 4 KB）：初始化改查表、刪掉 matrix_set_pixel 和 seg_show_uint。
+ * 2026-11-30：比對課堂 Module2 matrix 範例後，點矩陣改成「一個 byte = 一欄」（digit = 欄），
+ * 原本「digit = 行」的寫法在課堂的模組上會整個轉 90 度。 */
 #include "board.h"
 #include "max7219.h"
 
@@ -75,14 +77,20 @@ void matrix_clear_fb(void)
         matrix_fb[i] = 0;
 }
 
+/* 一個 byte = 一欄（課堂 matrix 範例的格式），digit d + 1 = 第 d 欄（或鏡像），近端／遠端兩片一起送 */
 void matrix_flush(void)
 {
-    uint8_t r;
-    for (r = 0; r < 8; r++) {
-#if MATRIX_NEAR_IS_LEFT
-        matrix_write_both(r + 1, matrix_fb[8 + r], matrix_fb[r]);
+    uint8_t d, c;
+    for (d = 0; d < 8; d++) {
+#if MATRIX_COL_REVERSED
+        c = 7 - d;
 #else
-        matrix_write_both(r + 1, matrix_fb[r], matrix_fb[8 + r]);
+        c = d;
+#endif
+#if MATRIX_NEAR_IS_LEFT
+        matrix_write_both(d + 1, matrix_fb[8 + c], matrix_fb[c]);     /* 遠端 = 右片、近端 = 左片 */
+#else
+        matrix_write_both(d + 1, matrix_fb[c], matrix_fb[8 + c]);
 #endif
     }
 }

@@ -33,7 +33,7 @@
         .globl  _matrix_flush, _matrix_clear_fb, _matrix_fb
         .globl  _adc3202_read, _Single_ReadI2C, _Single_ReadI2C_PARM_2, _delay_ms
         .globl  _evt_pause, _evt_select
-        .globl  _levels, _tilt_neg, _ir_wave_delta
+        .globl  _levels, _tilt_reg, _tilt_neg, _row_bit, _ir_wave_delta
 
         ; ---- 給 main.c 和模擬器用的符號 ----
         .globl  _game
@@ -63,7 +63,6 @@ LV_SIZE   = 22                  ; 每關 22 bytes，格式見 inc/levels.h
 V_MAX     = 48                  ; 速度上限：每個 frame 48/256 格
 HIT_SPEED = 13                  ; 撞牆速度 >= 13 才發出「滴」
 MPU_ADDR  = 0xD0
-ACCEL_XH  = 0x3B                ; ACCEL_XOUT_H；ACCEL_YOUT_H = 0x3D
 
 SEG_DASH  = 0x0A                ; 七段 Code-B 字元
 SEG_L     = 0x0D
@@ -578,10 +577,11 @@ gs_result:
 ;  物理
 ;==============================================================================
 
-; 讀 MPU6050 一軸的高位元組：A = 軸（0 = x、1 = y）→ A = 讀值（有號數，±2g 時 1g ≈ 64）
+; 讀 MPU6050 一軸的高位元組：A = 球的軸（0 = x、1 = y）→ A = 讀值（有號數，±2g 時 1g ≈ 64）
+; 球的 x、y 各對應 MPU 的哪一軸查 _tilt_reg（main.c 依 board.h 的 TILT_X_AXIS / TILT_Y_AXIS 產生）
 read_axis:
-        rl      a
-        add     a,#ACCEL_XH
+        mov     dptr,#_tilt_reg
+        movc    a,@a+dptr
         mov     _Single_ReadI2C_PARM_2,a
         mov     dpl,#MPU_ADDR
         lcall   _Single_ReadI2C
@@ -806,20 +806,17 @@ load_level:
         ret
 
 ; A = 格子 (x << 4) | y → R0 = _matrix_fb 裡那個 byte 的位址、A = 位元遮罩（只動 R0、R7、DPTR）
+; _matrix_fb[x] = 第 x 欄（課堂 matrix 範例的格式），第 y 行的位元查 _row_bit（依 board.h）
 px_sel:
         mov     r7,a
-        anl     a,#0x07
-        xch     a,r7                    ; r7 = y
-        jnb     acc.7,1$                ; x >= 8 → 右片（索引 + 8）
-        orl     ar7,#8
-1$:     swap    a
-        anl     a,#7
-        mov     dptr,#bit_tbl
-        movc    a,@a+dptr
-        xch     a,r7
+        swap    a
+        anl     a,#0x0F
         add     a,#_matrix_fb
-        mov     r0,a
+        mov     r0,a                    ; R0 = &matrix_fb[x]
         mov     a,r7
+        anl     a,#0x07
+        mov     dptr,#_row_bit
+        movc    a,@a+dptr               ; A = 第 y 行的位元
         ret
 
 px_on:  lcall   px_sel
@@ -1121,7 +1118,6 @@ out_num:
 ;  常數表
 ;==============================================================================
 p10_tbl:    .db 1, 0, 10, 0, 100, 0, 0xE8, 0x03         ; 1、10、100、1000（低位在前）
-bit_tbl:    .db 0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01
 lives_tbl:  .db 0x00, 0x01, 0x03, 0x07                  ; 剩幾命就亮幾顆 LED
 mode_names: .ascii "EASY  NORMALHARD  "
 

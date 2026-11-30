@@ -16,9 +16,12 @@
 #include "oled_i2c.h"
 #include "max7219.h"
 
-/* 給 game.asm 的常數 */
-__code const uint8_t tilt_neg[2]   = { (TILT_X_SIGN < 0), (TILT_Y_SIGN < 0) };  /* 1 = 這一軸要反向 */
-__code const uint8_t ir_wave_delta = IR_WAVE_DELTA;                            /* 揮手門檻 */
+/* 給 game.asm 的常數（方向設定的說明見 board.h） */
+__code const uint8_t tilt_reg[2]   = { 0x3B + 2 * TILT_X_AXIS, 0x3B + 2 * TILT_Y_AXIS };  /* 球的 x、y 各讀哪個 ACCEL_?OUT_H */
+__code const uint8_t tilt_neg[2]   = { (TILT_X_SIGN < 0), (TILT_Y_SIGN < 0) };            /* 1 = 這一軸要反向 */
+__code const uint8_t row_bit[8]    = { MX_ROWBIT(0), MX_ROWBIT(1), MX_ROWBIT(2), MX_ROWBIT(3),
+                                       MX_ROWBIT(4), MX_ROWBIT(5), MX_ROWBIT(6), MX_ROWBIT(7) };  /* 第 y 行的位元 */
+__code const uint8_t ir_wave_delta = IR_WAVE_DELTA;                                      /* 揮手門檻 */
 
 void game(void);              /* src/game.asm，不會回來 */
 

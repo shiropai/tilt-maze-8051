@@ -1,4 +1,5 @@
-/* oled_i2c.h — SSD1306 128x64 OLED（I2C），精簡自課堂實驗（ExploreEmbedded，BSD license） */
+/* oled_i2c.h — 128x64 OLED（I2C），精簡自課堂實驗（ExploreEmbedded，BSD license）
+ * 講義 Topic 3：晶片是 SSD1305（132 欄 RAM），指令和 SSD1306 相容，所以沿用 SSD1306_* 名稱 */
 #ifndef _OLED_I2C_H_
 #define _OLED_I2C_H_
 
@@ -12,9 +13,8 @@
 void OLED_Init(void);
 void OLED_Clear(void);
 void OLED_SetCursor(uint8_t lineNumber, uint8_t cursorPosition);
-void OLED_DisplayChar(uint8_t ch);              /* 只支援 font.h 有的字；小寫會轉大寫 */
-void OLED_DisplayString(__code const char *ptr);   /* 只接受字串常數 */
-void OLED_DisplayUInt(uint16_t value, uint8_t digits);   /* 固定位數、補 0 */
+void OLED_DisplayChar(uint8_t ch);              /* 只支援 font.h 的 FONT_CHARS；不在裡面的字（含小寫）顯示空白 */
+/* 字串、數字的輸出在 main.c 的 out_str()（和 UART 共用同一套樣板），這裡不再提供 */
 
 void oledSendCommand(uint8_t cmd);
 

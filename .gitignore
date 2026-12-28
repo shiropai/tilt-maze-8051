@@ -16,3 +16,5 @@ obj/
 .DS_Store
 .vscode/
 __pycache__/
+ref.hex
+tools/leaderboard.csv

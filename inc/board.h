@@ -88,17 +88,33 @@
 #define LED_PORT            P1
 
 /* ---------------- MPU6050 軸向 ---------------------------------------------
- * 依課堂 Module3 OLED_MPU6050 練習（practice/src/main.c）的對應：
- *     ax = -accel_data[1];   ay = accel_data[0];
- * 也就是「畫面往右 = −（MPU 的 Y 軸讀值）」、「畫面往下 = +（MPU 的 X 軸讀值）」：MPU6050 在板子上
- * 轉了 90 度，X、Y 要對調（2026-11-30 比對課堂範例後修正；M1 原本寫 X→x、Y→y，是錯的）。
- * 這裡假設點矩陣擺的方向和 OLED 一樣（字是正的）。
+ * 加速度計「朝上的軸讀正值、放低的軸讀負值」，所以球要往某方向滾 = 那個方向的軸讀值取負。
+ * 2026-12-28 依使用者的板子照片修正（模組上印的箭頭）：OLED 字是正的時候，
+ *     MPU 的 X 箭頭朝畫面下方（朝自己）、Y 箭頭朝畫面右方
+ * 和課堂 Module3 OLED_MPU6050 練習的 ax = -accel_data[1]、ay = accel_data[0] 一致
+ * （那裡的 ay 是「往上為正」；之前誤當成往下，所以上下相反）。
+ *
+ * MPU_LAYOUT 選點矩陣（球的畫面）怎麼擺，OLED 和 MPU6050 都照照片插在麵包板上：
+ *   0 = 點矩陣和 OLED 同方向（預設）
+ *   1 = 點矩陣和七段顯示器同方向（OLED 的字會是橫的）
+ *
  *   TILT_x_AXIS：0 = MPU 的 X 軸（ACCEL_XOUT_H）、1 = MPU 的 Y 軸（ACCEL_YOUT_H）
  *   TILT_x_SIGN：+1 / -1
  * 實機上球往反方向跑 → 改 SIGN；球往「另一個軸」跑（往右傾卻往下滾）→ X、Y 的 AXIS 對調。 */
-#define TILT_X_AXIS         1       /* 球的 x（往右）用 MPU 的 Y 軸 */
-#define TILT_X_SIGN         (-1)    /* ax = -accel_data[1]          */
-#define TILT_Y_AXIS         0       /* 球的 y（往下）用 MPU 的 X 軸 */
-#define TILT_Y_SIGN         (+1)    /* ay = accel_data[0]           */
+#ifndef MPU_LAYOUT
+#define MPU_LAYOUT          0
+#endif
+
+#if MPU_LAYOUT == 0
+#define TILT_X_AXIS         1       /* 球的 x（往右）= −Y */
+#define TILT_X_SIGN         (-1)
+#define TILT_Y_AXIS         0       /* 球的 y（往下）= −X */
+#define TILT_Y_SIGN         (-1)
+#else
+#define TILT_X_AXIS         0       /* 球的 x（往右）= +X（X 箭頭朝左） */
+#define TILT_X_SIGN         (+1)
+#define TILT_Y_AXIS         1       /* 球的 y（往下）= −Y（Y 箭頭朝下） */
+#define TILT_Y_SIGN         (-1)
+#endif
 
 #endif

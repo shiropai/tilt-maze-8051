@@ -7,8 +7,9 @@
  * 硬體「方向」照課堂範例建模（2026-11-30），用來抓畫面轉向、軸向寫錯的問題：
  *   點矩陣：digit 1..8 = 一片的第 1..8 欄（digit 1 在最左），近端那片在左，bit0 = 最上面一點
  *           （課堂 Module2 matrix 範例；bit 的上下是推測，和 board.h 的 MATRIX_BIT0_IS_TOP 一樣）
- *   MPU6050：課堂 Module3 練習 ax = -accel_data[1]、ay = accel_data[0]，也就是
- *           板子右邊放低 → Y 軸讀值變負；板子下面（靠自己那邊）放低 → X 軸讀值變正
+ *   MPU6050：依板子照片（2026-12-28）：X 箭頭朝畫面下方、Y 箭頭朝畫面右方，放低的軸讀負值，也就是
+ *           板子右邊放低 → Y 軸讀值變負；板子下面（靠自己那邊）放低 → X 軸讀值變負
+ *           環境變數 MPU_LAYOUT=1：點矩陣改成和七段同方向（X 箭頭朝左、Y 箭頭朝下）
  *   OLED：  課堂初始化（A1 + C8）= 畫面正的；程式送了別的方向指令就報錯
  *   P2.0/P2.1  序列匯流排 CLK / DIN
  *   P2.2/P2.3  MCP3202 DOUT / CS（CH0 = 可變電阻、CH1 = IR，由情境決定）
@@ -139,8 +140,12 @@ static int m_ptr, m_wcount, mpu_reads, mpu_awake;
 static unsigned char mpu_reg(int r)
 {
     mpu_reads++;
-    if (r == 0x3B) return (unsigned char)(ty);       /* X 軸：下面放低 → 正 */
-    if (r == 0x3D) return (unsigned char)(-tx);      /* Y 軸：右邊放低 → 負 */
+    if (getenv("MPU_LAYOUT") && atoi(getenv("MPU_LAYOUT")) == 1) {
+        if (r == 0x3B) return (unsigned char)(tx);   /* X 箭頭朝左：右邊放低 → 正 */
+        if (r == 0x3D) return (unsigned char)(-ty);  /* Y 箭頭朝下：下面放低 → 負 */
+    }
+    if (r == 0x3B) return (unsigned char)(-ty);      /* X 箭頭朝下：下面放低 → 負 */
+    if (r == 0x3D) return (unsigned char)(-tx);      /* Y 箭頭朝右：右邊放低 → 負 */
     if (r == 0x3F) return 64;            /* Z = 1g */
     if (r == 0x75) return 0x68;
     return 0;

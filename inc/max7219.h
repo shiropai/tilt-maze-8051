@@ -1,5 +1,5 @@
-/* max7219.h — 兩組 MAX7219：點矩陣（2 片串接）與七段顯示器（1 片）
- * 改寫自課堂 matrix / seven_segment / IR_sensor 實驗，三者共用 CLK、DIN，各自有 CS。 */
+/* max7219.h — 點矩陣：MAX7219 × 2 片串接
+ * 改寫自課堂 matrix 實驗，和 MCP3202 共用 CLK、DIN，各自有 CS。 */
 #ifndef MAX7219_H
 #define MAX7219_H
 
@@ -11,11 +11,6 @@
 #define MAX7219_SCAN_LIMIT   0x0B
 #define MAX7219_SHUT_DOWN    0x0C
 #define MAX7219_DISPLAY_TEST 0x0F
-
-/* 七段 Code-B 解碼的特殊字元 */
-#define SEG_DASH   0x0A
-#define SEG_BLANK  0x0F
-#define SEG_DP     0x80     /* OR 上去會點亮小數點 */
 
 void max7219_init(void);
 
@@ -38,10 +33,5 @@ extern uint8_t matrix_fb[16];
 #endif
 void matrix_clear_fb(void);
 void matrix_flush(void);
-
-/* 七段：digit = 0..7（0 = 最右邊），value = 0..9 或 SEG_DASH / SEG_BLANK，可 OR SEG_DP */
-void seg_write_digit(uint8_t digit, uint8_t value);
-/* 顯示多位數字由 game.asm 的 seg_time 負責（seg_show_uint 已刪除） */
-void seg_clear(void);
 
 #endif

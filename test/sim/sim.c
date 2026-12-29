@@ -9,11 +9,11 @@
  *           （課堂 Module2 matrix 範例；bit 的上下是推測，和 board.h 的 MATRIX_BIT0_IS_TOP 一樣）
  *   MPU6050：依板子照片（2026-12-28）：X 箭頭朝畫面下方、Y 箭頭朝畫面右方，放低的軸讀負值，也就是
  *           板子右邊放低 → Y 軸讀值變負；板子下面（靠自己那邊）放低 → X 軸讀值變負
- *           環境變數 MPU_LAYOUT=1：點矩陣改成和七段同方向（X 箭頭朝左、Y 箭頭朝下）
+ *           環境變數 MPU_LAYOUT=1：點矩陣相對 OLED 轉 90 度（X 箭頭朝左、Y 箭頭朝下）
  *   OLED：  課堂初始化（A1 + C8）= 畫面正的；程式送了別的方向指令就報錯
  *   P2.0/P2.1  序列匯流排 CLK / DIN
  *   P2.2/P2.3  MCP3202 DOUT / CS（CH0 = 可變電阻、CH1 = IR，由情境決定）
- *   P2.4       七段 MAX7219 CS　　P2.5  點矩陣 MAX7219 ×2 CS（近端那片在左邊）
+ *   P2.5       點矩陣 MAX7219 ×2 CS（近端那片在左邊）
  *   P1         LED（低電位亮），統計每顆的亮度
  *   P3.2/P3.3  INT0 / INT1 按鍵　　P3.0/P3.1  UART（9600 baud）　　P3.7  蜂鳴器
  *
@@ -30,7 +30,7 @@
  *   RX c            電腦送一個字元給 8051
  *   AUTO 1 / AUTO 0 自動駕駛開／關：在 PLAY 狀態時用 BFS 找路，傾斜板子讓球走到終點（避開陷阱洞）
  *   AUTO 2          自動駕駛故意走向本關第一個陷阱洞（測掉洞）
- *   SNAP            印出點矩陣、七段、LED
+ *   SNAP            印出點矩陣、LED
  *   OLED name       檢查 OLED 方向設定和課堂範例一樣（A1 + C8），而且只寫在看得到的第 2～129 欄；
  *                   再把畫面存成 obj/oled_name.pgm（玩家看到的樣子，128×64 放大 4 倍）
  */
@@ -53,7 +53,7 @@ static int errors;
 #undef static
 
 /* ---------------- 符號位址（從 .map 讀） ---------------- */
-static int sym_state = -1, sym_level = -1, sym_cell = -1, sym_frac = -1, sym_vel = -1, sym_levels = -1, sym_lives = -1;
+static int sym_state = -1, sym_level = -1, sym_cell = -1, sym_frac = -1, sym_vel = -1, sym_levels = -1, sym_lives = -1, sym_tleft = -1;
 static void load_map(const char *fn)
 {
     FILE *f = fopen(fn, "r"); char line[512];
@@ -70,6 +70,7 @@ static void load_map(const char *fn)
         if (!strcmp(name, "_vel"))    sym_vel = a;
         if (!strcmp(name, "_levels")) sym_levels = a;
         if (!strcmp(name, "_lives"))  sym_lives = a;
+        if (!strcmp(name, "_tleft"))  sym_tleft = a;
     }
     fclose(f);
 }
@@ -200,22 +201,17 @@ static void p0_write(struct em8051 *c, uint8_t r) { (void)c; (void)r; bus_update
 static uint8_t p0_read(struct em8051 *c, uint8_t r)
 { (void)r; return (c->mSFR[REG_P0] & ~0x02) | ((((c->mSFR[REG_P0] >> 1) & 1) & slave_sda) << 1); }
 
-/* ---------------- P2：MCP3202 + MAX7219 ×3 ---------------- */
-static int p2_clk = 0, a_cs = 1, seg_cs = 1, mat_cs = 1;
+/* ---------------- P2：MCP3202 + 點矩陣 MAX7219 ×2 ---------------- */
+static int p2_clk = 0, a_cs = 1, mat_cs = 1;
 static int a_state, a_cfg, a_cfgbits, a_out, a_val, a_dout = 1, adc_reads[2];
-static unsigned long long shreg;           /* MAX7219 移位暫存器（三片都一直在移，只有 CS 上升才鎖存） */
-static unsigned char seg[8], seg_decode, mat[2][8];  /* mat[0] = 近端、mat[1] = 遠端 */
-static int mat_writes, seg_changed, mat_inited;
+static unsigned long long shreg;           /* MAX7219 移位暫存器（兩片都一直在移，只有 CS 上升才鎖存） */
+static unsigned char mat[2][8];  /* mat[0] = 近端、mat[1] = 遠端 */
+static int mat_writes, mat_inited;
 static void mat_frame(void);
-static void max_reg(unsigned char *digits, unsigned char *decode, int addr, int dat)
-{
-    if (addr >= 1 && addr <= 8) { if (digits[addr - 1] != dat) seg_changed = 1; digits[addr - 1] = dat; }
-    else if (addr == 9 && decode) *decode = dat;
-}
 static void p2_write(struct em8051 *c, uint8_t r)
 {
     unsigned char p = c->mSFR[REG_P2]; (void)r;
-    int clk = p & 1, din = (p >> 1) & 1, cs = (p >> 3) & 1, scs = (p >> 4) & 1, mcs = (p >> 5) & 1;
+    int clk = p & 1, din = (p >> 1) & 1, cs = (p >> 3) & 1, mcs = (p >> 5) & 1;
     if (cs != a_cs) { a_cs = cs; a_state = 0; a_dout = 1; }
     if (clk != p2_clk) {
         p2_clk = clk;
@@ -235,7 +231,6 @@ static void p2_write(struct em8051 *c, uint8_t r)
             a_out++;
         }
     }
-    if (scs != seg_cs) { seg_cs = scs; if (scs) max_reg(seg, &seg_decode, (shreg >> 8) & 0x0F, shreg & 0xFF); }
     if (mcs != mat_cs) {
         mat_cs = mcs;
         if (mcs) {
@@ -255,9 +250,15 @@ static uint8_t p2_read(struct em8051 *c, uint8_t r)
  * digit (x & 7) + 1 = 那一欄，bit y = 第 y 行（bit0 = 最上面） */
 static int pix(int x, int y) { return (mat[x < 8 ? 0 : 1][x & 7] >> y) & 1; }
 static int blink_cnt[16][8], last_pix[16][8];    /* 每個點亮暗切換的次數（找「在閃的球」） */
+static double left_chk; static int left_ok;
+static double fr_last = -1, fr_sum, fr_max; static int fr_n;   /* 遊戲中（PLAY）兩個 frame 的間隔 */
 static void mat_frame(void)
 {
     int x, y;
+    if (sym_state >= 0 && ram(sym_state) == 3) {
+        if (fr_last >= 0) { double d = now() - fr_last; fr_sum += d; fr_n++; if (d > fr_max) fr_max = d; }
+        fr_last = now();
+    } else fr_last = -1;
     for (x = 0; x < 16; x++) for (y = 0; y < 8; y++) {
         int v = pix(x, y);
         if (v != last_pix[x][y]) { blink_cnt[x][y]++; last_pix[x][y] = v; }
@@ -340,22 +341,10 @@ static void decode_line(int page, char *out)
     while (n > 0 && out[n - 1] == ' ') n--;
     out[n] = 0;
 }
-static void seg_text(char *o)
-{
-    static const char cb[16] = "0123456789-EHLP ";
-    int d, n = 0;
-    for (d = 7; d >= 0; d--) {
-        unsigned char v = seg[d];
-        o[n++] = (seg_decode & (1 << d)) ? cb[v & 0x0F] : '?';
-        if (v & 0x80) o[n++] = '.';
-    }
-    o[n] = 0;
-}
 static void snap(void)
 {
-    int x, y; char s[32];
-    seg_text(s);
-    printf("SNAP t=%7.3f 七段 [%s]  LED 亮度", now(), s);
+    int x, y;
+    printf("SNAP t=%7.3f LED 亮度", now());
     for (x = 7; x >= 0; x--) printf(" %3.0f%%", led_n ? 100.0 * led_on[x] / led_n : 0);
     printf("\n");
     for (y = 0; y < 8; y++) {
@@ -481,7 +470,7 @@ static void expect_ball(int *a)
 int main(int argc, char **argv)
 {
     static unsigned char xdata[256];
-    char prev[8][64] = {{0}}, work[8][64] = {{0}}, cur_l[8][64], sprev[32] = "", scur[32];
+    char prev[8][64] = {{0}}, work[8][64] = {{0}}, cur_l[8][64];
     double stable_at = -1;
     double secs = argc > 4 ? atof(argv[4]) : 30, next_snap = 0;
     int i, p, x, sp_max = 0, last_state = -1, last_level = -1;
@@ -566,6 +555,17 @@ int main(int argc, char **argv)
                 printf("\n");
                 last_state = s; last_level = L;
             }
+            /* 遊戲中每秒檢查一次：OLED 第 3 行的倒數和 RAM 的 tleft 最多差 0.2 秒 */
+            if (sym_tleft >= 0 && s == 3 && last_state == 3 && now() - left_chk > 1.0) {
+                char l[64]; int a, b, t = ram(sym_tleft) | ram(sym_tleft + 1) << 8;
+                left_chk = now();
+                decode_line(3, l);
+                if (sscanf(l, "LEFT %d.%d", &a, &b) == 2) {
+                    int d = a * 10 + b - t;
+                    if (d < -2 || d > 2) { printf("ERR t=%.3f OLED 倒數 [%s]，tleft = %d\n", now(), l, t); errors++; }
+                    else left_ok++;
+                }
+            }
             /* OLED：畫面停止變化 60 ms 之後才印（不印寫到一半的畫面） */
             for (p = 0; p < 8; p++) decode_line(p, cur_l[p]);
             if (memcmp(work, cur_l, sizeof work)) { memcpy(work, cur_l, sizeof work); stable_at = now(); }
@@ -578,9 +578,6 @@ int main(int argc, char **argv)
                     memcpy(prev, cur_l, sizeof prev);
                 }
             }
-            seg_text(scur);
-            if (strcmp(scur, sprev) && getenv("SEG")) { printf("SEG  t=%7.3f [%s]\n", now(), scur); }
-            strcpy(sprev, scur);
         }
     }
     if (b_first >= 0) beep_flush();
@@ -588,6 +585,8 @@ int main(int argc, char **argv)
         for (i = 0; i < nbeep; i++)
             printf("BEEP %7.3f ~ %7.3f  長 %.3f s  %.0f Hz\n", beep_s[i], beep_e[i], beep_e[i] - beep_s[i],
                    beep_n[i] / 2.0 / (beep_e[i] - beep_s[i] + 1e-9));
+    if (left_ok) printf("STAT OLED 倒數檢查通過 %d 次\n", left_ok);
+    if (fr_n) printf("STAT 遊戲中 frame 間隔：平均 %.1f ms、最長 %.1f ms\n", 1000 * fr_sum / fr_n, 1000 * fr_max);
     printf("STAT PC=%04X  ", cpu.mPC);
     printf("STAT 嗶聲 %d 段  MPU 讀取 %d  ADC 讀取 POT %d / IR %d  OLED 位元組 %d  點矩陣寫入 %d  SP 最大 0x%02X  錯誤 %d\n",
            nbeep, mpu_reads, adc_reads[0], adc_reads[1], oled_bytes, mat_writes, sp_max, errors);

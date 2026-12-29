@@ -1,7 +1,7 @@
 ;******************************************************************************
 ;  game.asm — 體感平衡迷宮 Tilt Maze：遊戲主程式（M2～M7），8051 組合語言
 ;
-;  ⚠ 已用 SDCC（sdas8051）組譯通過，並在 test/sim 的模擬器上跑過完整流程，但還沒在實機上跑過。
+;  ⚠ 已用 SDCC（sdas8051）組譯通過，2026-12-28 的版本實機測試正常；2026-12-29 拿掉七段、改 OLED 畫面後只在模擬器上跑過。
 ;
 ;  為什麼用組合語言：AT89S51 只有 4 KB flash。驅動程式（C，課堂版）約 1.6 KB，
 ;  同樣的遊戲用 C 寫要 3.2 KB（加驅動約 5.1 KB），放不下；改寫成組合語言後約 2.2 KB（含字串、音效表）。
@@ -29,7 +29,6 @@
         .globl  _OLED_SetCursor, _OLED_SetCursor_PARM_2, _OLED_DisplayChar, _OLED_Clear
         .globl  _uart_putc, _uart_getc, _sys_ms
         .globl  _buzzer_beep, _buzzer_beep_PARM_2, _led_set, _led_set_PARM_2
-        .globl  _seg_write_digit, _seg_write_digit_PARM_2, _seg_clear
         .globl  _matrix_flush, _matrix_clear_fb, _matrix_fb
         .globl  _adc3202_read, _Single_ReadI2C, _Single_ReadI2C_PARM_2, _delay_ms
         .globl  _evt_pause, _evt_select
@@ -37,7 +36,7 @@
 
         ; ---- 給 main.c 和模擬器用的符號 ----
         .globl  _game
-        .globl  _state, _level, _lives, _cell, _frac, _vel
+        .globl  _state, _level, _lives, _cell, _frac, _vel, _tleft
 
 ar4     = 0x04                  ; 暫存器組 0 的 R4、R7（給 push / orl direct 用）
 ar7     = 0x07
@@ -63,11 +62,6 @@ LV_SIZE   = 22                  ; 每關 22 bytes，格式見 inc/levels.h
 V_MAX     = 48                  ; 速度上限：每個 frame 48/256 格
 HIT_SPEED = 13                  ; 撞牆速度 >= 13 才發出「滴」
 MPU_ADDR  = 0xD0
-
-SEG_DASH  = 0x0A                ; 七段 Code-B 字元
-SEG_L     = 0x0D
-SEG_P     = 0x0E
-SEG_BLANK = 0x0F
 
 ; ---- 音效在 snd_tbl 裡的位置 ----
 SND_START  = 1
@@ -99,7 +93,7 @@ _lives:     .ds 1               ; 剩下的命
 mode:       .ds 1               ; 0 = EASY、1 = NORMAL、2 = HARD
 goal:       .ds 1               ; 終點格子 (x << 4) | y
 holes:      .ds 3               ; 陷阱洞 ×3（一定要緊接在 goal 後面，load_level 一次複製 4 bytes）
-tleft:      .ds 2               ; 本關剩下的時間（0.1 秒）
+_tleft:     .ds 2               ; 本關剩下的時間（0.1 秒）
 num:        .ds 2               ; 本關已用時間（0.1 秒）；RESULT 時放總時間，給文字樣板顯示
 ttotal:     .ds 2               ; 所有過關時間的總和（0.1 秒）
 nw:         .ds 2               ; out_num 的工作暫存
@@ -118,7 +112,6 @@ hit:        .ds 1               ; 這個 frame 撞到牆
 e0:         .ds 1               ; 這個 frame 有按 INT0（或 UART 's' / 'p'）
 e1:         .ds 1               ; 這個 frame 有按 INT1（或 UART 'r'）
 dot:        .ds 1               ; out_num：要不要印小數點
-to_seg:     .ds 1               ; out_num 的輸出改成七段（右 4 位）
 
         .area   CSEG    (CODE)
 
@@ -145,14 +138,19 @@ loop:   ; ---- 電腦端指令：s / p 等於按 INT0，r 等於按 INT1（uart_
         setb    _evt_select
         sjmp    loop
 rx_done:
-        ; ---- 每 20 ms 一個 frame（只比低 8 位，差值一樣正確；OLED 卡住的時間不追趕） ----
+        ; ---- 每 20 ms 一個 frame（只比低 8 位，差值一樣正確；更新整個 OLED 畫面卡住的時間不追趕） ----
         lcall   _sys_ms
         mov     a,dpl
         clr     c
         subb    a,last
         cjne    a,#FRAME_MS,3$
 3$:     jc      loop
-        mov     last,dpl
+        cjne    a,#(FRAME_MS * 2),6$
+6$:     mov     a,dpl
+        jnc     7$                      ; 晚了一整個 frame 以上（例如換畫面）→ 從現在重新算
+        mov     a,last                  ; 只晚一點 → 下一個 frame 提早補回來，時間才會準
+        add     a,#FRAME_MS
+7$:     mov     last,a
         inc     st_t
         lcall   snd_tick
 
@@ -273,6 +271,8 @@ st_ready:
         cjne    a,#T_READY,1$
         mov     _state,#ST_PLAY
         mov     tick5,#0
+        mov     dptr,#s_play
+        ljmp    oled
 1$:     ret
 
 st_play:
@@ -342,24 +342,27 @@ pl_timer:
         ; ---- 每 0.1 秒：倒數、累計已用時間 ----
         inc     tick5
         mov     a,tick5
-        cjne    a,#5,11$
+        cjne    a,#2,17$                ; OLED 很慢，剩下、已用兩個時間分在不同 frame 更新
+        mov     dptr,#s_used
+        sjmp    18$
+17$:    cjne    a,#5,11$
         mov     tick5,#0
         inc     num
         mov     a,num
         jnz     12$
         inc     num+1
-12$:    mov     a,tleft
+12$:    mov     a,_tleft
         jnz     13$
-        dec     tleft+1
-13$:    dec     tleft
-        mov     a,tleft
-        orl     a,tleft+1
+        dec     _tleft+1
+13$:    dec     _tleft
+        mov     a,_tleft
+        orl     a,_tleft+1
         jnz     14$
         clr     fail_hole               ; 時間到
         mov     a,#ST_FAIL
         ljmp    goto_state
-14$:    lcall   seg_tleft
-
+14$:    mov     dptr,#s_left
+18$:    lcall   oled
 11$:    jnb     e0,15$                  ; INT0：暫停
         mov     a,#ST_PAUSE
         ljmp    goto_state
@@ -375,10 +378,7 @@ st_pause:
         lcall   led_lives
         jnb     e0,1$
         mov     _state,#ST_PLAY         ; 繼續（不重新進入 PLAY，時間接著算）
-        mov     dpl,#4
-        mov     _seg_write_digit_PARM_2,#SEG_BLANK
-        lcall   _seg_write_digit
-        mov     dptr,#s_unpause
+        mov     dptr,#s_play
         lcall   oled
         mov     a,#SND_MID
         lcall   snd_play
@@ -461,13 +461,6 @@ gs_title:
         lcall   load_level
         mov     dptr,#s_title
         lcall   oled
-        mov     t0,#8                   ; 七段全部顯示「-」
-1$:     mov     a,t0
-        dec     a
-        mov     dpl,a
-        mov     _seg_write_digit_PARM_2,#SEG_DASH
-        lcall   _seg_write_digit
-        djnz    t0,1$
         mov     dpl,#1                  ; ADC_CH_IR：記下「沒有手」的讀值
         lcall   _adc3202_read
         lcall   adc_hi8
@@ -491,16 +484,7 @@ gs_ready:
         mov     num+1,a
         mov     dptr,#s_ready
         lcall   oled
-        lcall   _seg_clear
-        mov     dpl,#7                  ; 七段：「L1   60.0」
-        mov     _seg_write_digit_PARM_2,#SEG_L
-        lcall   _seg_write_digit
-        mov     a,_level
-        inc     a
-        mov     _seg_write_digit_PARM_2,a
-        mov     dpl,#6
-        lcall   _seg_write_digit
-        lcall   seg_tleft
+        lcall   oled_live
         mov     a,#16
         lcall   led_lives
         mov     a,#SND_READY
@@ -509,11 +493,9 @@ gs_ready:
         ljmp    uart
 
 gs_pause:
-        mov     dpl,#4                  ; 七段第 5 位顯示「P」
-        mov     _seg_write_digit_PARM_2,#SEG_P
-        lcall   _seg_write_digit
         mov     dptr,#s_paused
         lcall   oled
+        lcall   oled_live
         mov     a,#SND_LOW
         lcall   snd_play
         mov     dptr,#u_pause
@@ -530,6 +512,7 @@ gs_clear:
         lcall   uart
         mov     dptr,#s_clear
         lcall   oled
+        lcall   oled_live
         mov     _led_set_PARM_2,#16
         mov     dpl,#0xFF
         lcall   _led_set
@@ -538,6 +521,7 @@ gs_clear:
 
 gs_fail:
         dec     _lives
+        lcall   oled_live
         mov     a,#16
         lcall   led_lives
         jnb     fail_hole,1$
@@ -569,9 +553,7 @@ gs_result:
         lcall   uart
         mov     dptr,#s_result
         lcall   oled
-        lcall   _matrix_clear_fb
-        lcall   _seg_clear
-        ljmp    seg_num
+        ljmp    _matrix_clear_fb
 
 ;==============================================================================
 ;  物理
@@ -801,8 +783,8 @@ load_level:
         movc    a,@a+dptr
         mov     b,#10
         mul     ab
-        mov     tleft,a
-        mov     tleft+1,b
+        mov     _tleft,a
+        mov     _tleft+1,b
         ret
 
 ; A = 格子 (x << 4) | y → R0 = _matrix_fb 裡那個 byte 的位址、A = 位元遮罩（只動 R0、R7、DPTR）
@@ -875,7 +857,7 @@ rd_ov:  cjne    a,#ST_READY,3$
         ljmp    px_off
 
 ;==============================================================================
-;  LED、七段
+;  LED、ADC
 ;==============================================================================
 
 breathe:                                ; A = 呼吸燈亮度 0..15..0（週期 32 個 frame）
@@ -893,19 +875,6 @@ led_lives:                              ; A = 亮度；剩幾命就亮幾顆 LED
         movc    a,@a+dptr
         mov     dpl,a
         ljmp    _led_set
-
-seg_tleft:                              ; 七段右 4 位顯示剩下的時間「45.6」
-        mov     nw,tleft
-        mov     (nw + 1),(tleft + 1)
-        sjmp    seg_nw
-seg_num:                                ; 七段右 4 位顯示 num（0.1 秒）
-        mov     nw,num
-        mov     (nw + 1),(num + 1)
-seg_nw: setb    to_seg
-        setb    dot
-        lcall   out_num
-        clr     to_seg
-        ret
 
 adc_hi8:                                ; DPH:DPL（12 位元 ADC）>> 4 → A
         mov     a,dpl
@@ -963,13 +932,15 @@ snd_tick:
 ;  文字輸出：OLED 與 UART 共用同一套「字串樣板」
 ;
 ;  樣板裡的特殊 byte：
-;    0x80 | 行   OLED 游標移到第「行」行最左邊
-;    0xC0 | 行   OLED 游標移到第「行」行第 36 點（6 個字之後，放數字）
+;    0x80 | 欄 | 行   OLED 游標：行 = bit0～2（0～7）、欄 = bit3～6（8 點一格：0、8、16…120）
+;                     常用：C0 = 第 0 點、C48 = 第 48 點（8 個字之後，放數字）、C72 = 第 72 點
 ;    1 關卡（1～5）  2 剩下的命  3 模式數字  4 模式名稱  5 過了幾關
-;    6 num 的 4 位數（UART）  7 num 顯示成「123.4」（OLED）  8 清除 OLED
-;    10 換行（UART 送出 \r\n）
+;    6 num 的 4 位數（UART）  7 本關已用 num「123.4」  8 清除 OLED
+;    9 本關剩下 _tleft「123.4」  10 總時間 ttotal「123.4」  11 換行（UART 送出 \r\n）
 ;==============================================================================
 
+oled_live:                              ; 更新命、剩下時間、已用時間
+        mov     dptr,#s_live
 oled:   clr     to_uart                 ; DPTR = 樣板
         sjmp    out_str
 uart:   setb    to_uart
@@ -992,14 +963,12 @@ os_next:
         anl     a,#7
         mov     dpl,a
         mov     a,r7
-        anl     a,#0x40
-        jz      3$
-        mov     a,#36
-3$:     mov     _OLED_SetCursor_PARM_2,a
+        anl     a,#0x78
+        mov     _OLED_SetCursor_PARM_2,a
         lcall   _OLED_SetCursor
         ljmp    os_next
-2$:     cjne    a,#9,4$
-4$:     jnc     os_plain                ; 9 以上是一般字元
+2$:     cjne    a,#12,4$
+4$:     jnc     os_plain                ; 12 以上是一般字元
         dec     a
         rl      a
         mov     dptr,#os_tbl
@@ -1012,6 +981,9 @@ os_tbl: sjmp    c_level
         sjmp    c_num4
         sjmp    c_numt
         sjmp    c_cls
+        sjmp    c_left
+        sjmp    c_total
+        sjmp    c_nl
 
 c_level:
         mov     a,_level
@@ -1028,19 +1000,27 @@ c_done: mov     a,_level
 c_digit:
         add     a,#0x30                 ; '0'
 os_plain:
-        cjne    a,#10,5$
-        mov     a,#13                   ; '\n' → 先送 '\r'
+        lcall   out_raw
+        ljmp    os_next
+c_nl:   mov     a,#13                   ; '\r' 再 '\n'
         lcall   out_raw
         mov     a,#10
-5$:     lcall   out_raw
-        ljmp    os_next
+        sjmp    os_plain
 c_num4: clr     dot
         sjmp    c_numx
 c_numt: setb    dot
-c_numx: mov     nw,num
-        mov     (nw + 1),(num + 1)
+c_numx: mov     r0,#num
+c_numr: mov     nw,@r0                  ; R0 = 要印的 16 位元變數
+        inc     r0
+        mov     (nw + 1),@r0
         lcall   out_num
         ljmp    os_next
+c_left: mov     r0,#_tleft
+        sjmp    c_num1
+c_total:
+        mov     r0,#ttotal
+c_num1: setb    dot
+        sjmp    c_numr
 c_cls:  lcall   _OLED_Clear
         ljmp    os_next
 c_modenm:                               ; mode_names 的第 mode × 6 個字開始印 6 個字
@@ -1057,21 +1037,14 @@ c_modenm:                               ; mode_names 的第 mode × 6 個字開�
         djnz    t0,7$
         ljmp    os_next
 
-out_raw:                                ; A = 字元 → OLED、UART 或七段
-        jb      to_seg,2$
+out_raw:                                ; A = 字元 → OLED 或 UART
         mov     dpl,a
         jb      to_uart,1$
         ljmp    _OLED_DisplayChar
 1$:     ljmp    _uart_putc
-2$:     anl     a,#0x8F                 ; 七段（只有 out_num 會用）：'0'～'9' → 0～9，bit7 = 小數點
-        mov     _seg_write_digit_PARM_2,a
-        mov     a,t0                    ; 第 t0 位數 → 七段第 t0 - 1 位（0 = 最右邊）
-        dec     a
-        mov     dpl,a
-        ljmp    _seg_write_digit
 
-; 把 nw 印成 4 位數（補 0）。dot = 1 時是 0.1 秒：文字在最後一位前面加「.」（「012.3」），
-; 七段則在倒數第 2 位點亮小數點。用 10 的次方一直減，不用除法。nw 會被改掉。
+; 把 nw 印成 4 位數（補 0）。dot = 1 時是 0.1 秒：在最後一位前面加「.」（「012.3」）。
+; 用 10 的次方一直減，不用除法。nw 會被改掉。
 ; 注意：out_raw 會呼叫 C 函式（弄亂 R0～R7），所以 R4 要先 push 保護。
 out_num:
         mov     t0,#4
@@ -1100,15 +1073,11 @@ out_num:
         sjmp    2$
 3$:     jnb     dot,4$
         mov     a,t0
-        jb      to_seg,5$
-        cjne    a,#1,4$                 ; 文字：最後一位前面印「.」
+        cjne    a,#1,4$                 ; 最後一位前面印「.」
         push    ar4
         mov     a,#0x2E
         lcall   out_raw
         pop     ar4
-        sjmp    4$
-5$:     cjne    a,#2,4$                 ; 七段：倒數第 2 位加小數點
-        orl     ar4,#0x80
 4$:     mov     a,r4
         lcall   out_raw
         djnz    t0,1$
@@ -1137,86 +1106,112 @@ snd_tbl:
         .db 4, 5, 0                                     ; 60 暫停：低音
         .db 2, 5, 0                                     ; 63 繼續：中音
 
-; OLED 樣板（0x80 | 行 = 游標到行首；0xC0 | 行 = 游標到第 36 點）
-s_title:    .db 8, 0x80
-            .ascii "TILT MAZE"
-            .db 0x82
-            .ascii "MODE: "
-            .db 4, 0x83
-            .ascii "LEVEL:"
-            .db 1, 0x85
-            .ascii "WAVE OR PRESS"
-            .db 0
-s_mode:     .db 0xC2, 4, 0
-s_lvl:      .db 0xC3, 1, 0
-s_cal:      .db 8, 0x83
+; OLED 樣板（游標 = 0x80 + 欄 + 行）。每行 21 個字，每個字 6 點寬
+C0  = 0x80
+C48 = 0x80 + 48
+C72 = 0x80 + 72
+s_title:    .db 8, C0 + 0
+            .ascii "8051 TILT MAZE"
+            .db C0 + 2
+            .ascii "MODE"
+            .db C0 + 3
+            .ascii "LEVEL"
+            .db C0 + 4
+            .ascii "LIMIT"
+            .db C0 + 6
+            .ascii "PB1 START PB2 LEVEL"
+            .db C0 + 7
+            .ascii "WAVE TO START"
+s_lvl:      .db C48 + 3, 1              ; 接在 s_title 後面：關卡、時間限制、模式
+            .ascii "/5"
+            .db C48 + 4, 9
+s_mode:     .db C48 + 2, 4, 0
+s_cal:      .db 8, C0 + 2
             .ascii "HOLD FLAT"
+            .db C0 + 4
+            .ascii "CALIBRATING"
             .db 0
-s_game:     .db 8, 0x80
-            .ascii "LEVEL:"
-            .db 0x81
-            .ascii "LIVES:"
-            .db 0x82
-            .ascii "MODE: "
-            .db 4, 0
-s_ready:    .db 0xC0, 1, 0xC1, 2        ; 更新關卡、命，然後接著 s_unpause 清掉第 4、5 行
-s_unpause:  .db 0x84
-            .ascii "       "                ; 第 4 行最長是「TIME UP」7 個字
-            .db 0x85
-            .ascii "          "             ; 第 5 行最長是「TIME:012.3」10 個字
+s_game:     .db 8, C72 + 0, 4, C0 + 0
+            .ascii "LEVEL"
+            .db C0 + 1
+            .ascii "LIVES"
+            .db C0 + 3
+            .ascii "LEFT"
+            .db C0 + 4
+            .ascii "USED"
+            .db C0 + 5
+            .ascii "TOTAL"
             .db 0
-s_paused:   .db 0x84
-            .ascii "PAUSED"
+s_ready:    .db C48 + 0, 1
+            .ascii "/5"
+            .db C48 + 5, 10, C0 + 6
+            .ascii "READY  "
             .db 0
-s_clear:    .db 0x84
-            .ascii "CLEAR"
-            .db 0x85
-            .ascii "TIME:"
-            .db 7, 0
-s_hole:     .db 0xC1, 2, 0x84
-            .ascii "HOLE"
+s_play:     .db C0 + 6
+            .ascii "PLAYING"
+            .db C0 + 7
+            .ascii "PB1 PAUSE PB2 RETRY"
             .db 0
-s_timeup:   .db 0xC1, 2, 0x84
+s_paused:   .db C0 + 6
+            .ascii "PAUSED "
+            .db C0 + 7
+            .ascii "PB1 RESUME         "
+            .db 0
+s_clear:    .db C48 + 5, 10, C0 + 6
+            .ascii "CLEAR  "
+            .db 0
+s_hole:     .db C0 + 6
+            .ascii "HOLE   "
+            .db 0
+s_timeup:   .db C0 + 6
             .ascii "TIME UP"
             .db 0
-s_allclear: .db 8, 0x80
+s_live:     .db C48 + 1, 2              ; 命、剩下時間、已用時間
+            .db C48 + 3, 9
+s_used:     .db C48 + 4, 7, 0
+s_left:     .db C48 + 3, 9, 0
+s_allclear: .db 8, C0 + 0
             .ascii "ALL CLEAR"
             .db 0
-s_gameover: .db 8, 0x80
+s_gameover: .db 8, C0 + 0
             .ascii "GAME OVER"
             .db 0
-s_result:   .db 0x82
-            .ascii "LEVELS:"
-            .db 5, 0x83
-            .ascii "TIME:"
-            .db 7, 0x86
-            .ascii "PRESS TO RESTART"
+s_result:   .db C0 + 2
+            .ascii "CLEARED "
+            .db 5, C0 + 3
+            .ascii "LIVES   "
+            .db 2, C0 + 4
+            .ascii "MODE    "
+            .db 4, C0 + 5
+            .ascii "TOTAL   "
+            .db 10, C0 + 7
+            .ascii "PB1 RESTART"
             .db 0
 
 ; UART 樣板（9600 8N1，每行 \r\n；協定見 docs/SPEC.md）
 u_ready:    .ascii "READY"
-            .db 10, 0
+            .db 11, 0
 u_start:    .ascii "START M"
-            .db 3, 10, 0
+            .db 3, 11, 0
 u_level:    .ascii "LEVEL "
-            .db 1, 10, 0
+            .db 1, 11, 0
 u_pause:    .ascii "PAUSE"
-            .db 10, 0
+            .db 11, 0
 u_resume:   .ascii "RESUME"
-            .db 10, 0
+            .db 11, 0
 u_clear:    .ascii "CLEAR "
             .db 1
             .ascii " T="
-            .db 6, 10, 0
+            .db 6, 11, 0
 u_hole:     .ascii "HOLE "
             .db 1
             .ascii " LIFE="
-            .db 2, 10, 0
+            .db 2, 11, 0
 u_timeup:   .ascii "TIMEUP "
             .db 1
             .ascii " LIFE="
-            .db 2, 10, 0
+            .db 2, 11, 0
 u_end:      .ascii "END C="
             .db 5
             .ascii " T="
-            .db 6, 10, 0
+            .db 6, 11, 0

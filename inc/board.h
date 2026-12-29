@@ -33,7 +33,7 @@
 #define SCL                 P0_0
 #define SDA                 P0_1
 
-/* ---------------- 序列匯流排：MAX7219 ×2 組 + MCP3202 ADC 共用 --------------
+/* ---------------- 序列匯流排：點矩陣 MAX7219 + MCP3202 ADC 共用 --------------
  * 參考 IR_sensor 實驗：CLK / DIN 共用，各元件用自己的 CS。
  *   BUS_CLK  → MAX7219 CLK、MCP3202 CLK
  *   BUS_DIN  → MAX7219 DIN、MCP3202 DIN
@@ -43,7 +43,6 @@
 #define BUS_DIN             P2_1
 #define BUS_MISO            P2_2
 #define CS_ADC              P2_3    /* MCP3202 CS（IR 實驗的 LOAD）          */
-#define CS_SEG              P2_4    /* 七段顯示器 MAX7219（IR 實驗的 LOAD_MAX）*/
 #define CS_MATRIX           P2_5    /* 點矩陣 MAX7219 ×2 串接（待確認）       */
 
 /* MCP3202 通道：IR 實驗中 ch1 = IR 感測器、ch0 = 可變電阻 */
@@ -71,9 +70,6 @@
 #define MATRIX_W            16
 #define MATRIX_H            8
 
-/* ---------------- 七段顯示器 ---------------------------------------------- */
-#define SEG_DIGITS          8       /* 8 位（2026-11-20 使用者確認）         */
-
 /* ---------------- Port 3 ---------------------------------------------------
  * P3_0 RXD / P3_1 TXD : UART（Timer1 產生 9600 baud）
  * P3_2 INT0           : 暫停／開始鍵（下降緣觸發）
@@ -96,7 +92,7 @@
  *
  * MPU_LAYOUT 選點矩陣（球的畫面）怎麼擺，OLED 和 MPU6050 都照照片插在麵包板上：
  *   0 = 點矩陣和 OLED 同方向（預設）
- *   1 = 點矩陣和七段顯示器同方向（OLED 的字會是橫的）
+ *   1 = 點矩陣相對 OLED 轉 90 度（OLED 的字會是橫的；原本是配合七段顯示器的方向）
  *
  *   TILT_x_AXIS：0 = MPU 的 X 軸（ACCEL_XOUT_H）、1 = MPU 的 Y 軸（ACCEL_YOUT_H）
  *   TILT_x_SIGN：+1 / -1

@@ -18,5 +18,6 @@
 13.0  INT1
 # 故意掉進陷阱洞三次 → Game Over
 15.0  AUTO 2
+54.5  OLED gameover
 55.0  RX s
 56.0  SNAP

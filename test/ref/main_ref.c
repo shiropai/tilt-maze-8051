@@ -4,6 +4,7 @@
  *  ⚠ 這是「C 參考版」：燒進晶片的是 src/game.asm（組合語言版，邏輯一樣）。
  *    C 版加上驅動約 5.1 KB，放不進 AT89S51 的 4 KB，只能用 `make ref` 編成 8 KB 版本在模擬器上跑。
  *    已用 SDCC 編譯並在 test/sim 模擬器驗證過，沒有實機測試。
+ *    2026-12-29：七段已拿掉。OLED 這裡還是舊的簡單畫面，新畫面（倒數、已用、總時間）看 game.asm 的 s_* 樣板。
  *
  *  玩法：傾斜板子讓點矩陣上的球走迷宮，在倒數時間內滾到閃爍的終點。
  *  規格見 docs/SPEC.md。這個檔案取代 M1 的硬體測試版：M1 的物理（Q8.8、摩擦、速度上限）
@@ -53,9 +54,6 @@
 #define T_CLEAR    75
 #define T_FAIL     60
 
-/* 七段 Code-B 字元 */
-#define SEG_L      0x0D
-#define SEG_P      0x0E
 
 /* ---- 音效表：每個音 = {半週期（250 us 為單位，255 = 休止）, 長度（frame）}，0 = 結束 ----
  * 半週期 1 = 2 kHz、2 = 1 kHz、3 ≈ 667 Hz、4 = 500 Hz、8 = 250 Hz */
@@ -309,22 +307,10 @@ static void load_level(void)
     tleft = level_time();
 }
 
-static void seg_time(uint16_t v)            /* 七段右 4 位：「45.6」（組語版是 seg_nw） */
-{
-    uint8_t k = 4, d;
-    while (k--) {
-        d = 0;
-        while (v >= pow10_tbl[k]) { v -= pow10_tbl[k]; d++; }
-        if (k == 1) d |= SEG_DP;
-        seg_write_digit(k, d);
-    }
-}
-
 /* ===================== 狀態切換 ===================== */
 
 static void goto_state(uint8_t s)
 {
-    uint8_t i;
     state = s;
     st_t = 0;
 
@@ -334,7 +320,6 @@ static void goto_state(uint8_t s)
         load_level();
         oled(TXT_CLS "\x80" "TILT MAZE" "\x82" "MODE: " TXT_MODENM
              "\x83" "LEVEL:" TXT_LEVEL "\x85" "WAVE OR PRESS");
-        for (i = 0; i < SEG_DIGITS; i++) seg_write_digit(i, SEG_DASH);
         ir_base = (uint8_t)(adc3202_read(ADC_CH_IR) >> 4);
         break;
 
@@ -347,17 +332,12 @@ static void goto_state(uint8_t s)
     case ST_READY:
         load_level();
         oled("\xC0" TXT_LEVEL "\xC1" TXT_LIVES "\x84" "         " "\x85" "            ");
-        seg_clear();
-        seg_write_digit(7, SEG_L);
-        seg_write_digit(6, level + 1);
-        seg_time(tleft);
         led_set(lives_tbl[lives], 16);
         snd_play(SND_READY);
         uart("LEVEL " TXT_LEVEL "\n");
         break;
 
     case ST_PAUSE:
-        seg_write_digit(4, SEG_P);
         oled("\x84" "PAUSED");
         snd_play(SND_LOW);
         uart("PAUSE\n");
@@ -388,8 +368,6 @@ static void goto_state(uint8_t s)
         uart("END C=" TXT_DONE " T=" TXT_NUM4 "\n");
         oled("\x82" "LEVELS:" TXT_DONE "\x83" "TIME:" TXT_NUMT "\x86" "PRESS TO RESTART");
         matrix_clear_fb();
-        seg_clear();
-        seg_time(ttotal);
         break;
     }
 }
@@ -500,7 +478,6 @@ void main(void)
             if (++tick5 >= 5) {             /* 每 0.1 秒：倒數 */
                 tick5 = 0;
                 if (--tleft == 0) { fail_hole = 0; goto_state(ST_FAIL); break; }
-                seg_time(tleft);
             }
             if (e0) goto_state(ST_PAUSE);
             else if (e1) { snd_play(SND_HIGH); goto_state(ST_READY); }
@@ -511,7 +488,6 @@ void main(void)
             led_set(lives_tbl[lives], (d < 16) ? d : (uint8_t)(31 - d));
             if (e0) {
                 state = ST_PLAY;
-                seg_write_digit(4, SEG_BLANK);
                 oled("\x84" "      ");
                 snd_play(SND_MID);
                 uart("RESUME\n");

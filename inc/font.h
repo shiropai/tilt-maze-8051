@@ -1,8 +1,8 @@
 /* font.h — 5x7 字型（每字 5 個 column byte），只被 oled_i2c.c include
  *
- * 4 KB flash 很緊，所以**只放用得到的字**（目前 34 個字 = 170 bytes）。
+ * 4 KB flash 很緊，所以**只放用得到的字**（目前 36 個字 = 180 bytes）。
  * 課堂原版只有「空白 - 0~9 A G X Y Z」；聊天端 Claude 擴充成 A~Z（44 字、220 bytes），
- * M1 縮減 flash 時改成只保留用到的字；M3 遊戲畫面加入 C G N U V，拿掉不再使用的 - X。
+ * M1 縮減 flash 時改成只保留用到的字；M3 遊戲畫面加入 C G N U V，拿掉不再使用的 - X；2026-12-29 加入 B 和 /。
  *
  * 新增一個字的方法（每字 5 bytes）：
  *   1. 在 FONT_CHARS 字串「尾巴」加上那個字（只用大寫；小寫會顯示成空白）
@@ -14,7 +14,7 @@
 #define FONT_H
 
 /* 第 0 個必須是空白（找不到的字就用它） */
-__code static const char FONT_CHARS[] = " :.0123456789ACDEFGHILMNOPRSTUVWYZ";
+__code static const char FONT_CHARS[] = " :.0123456789ACDEFGHILMNOPRSTUVWYZB/";
 
 __code static const unsigned char OledFontTable[] = {
     0x00, 0x00, 0x00, 0x00, 0x00,   /*  0 ' ' */
@@ -51,6 +51,8 @@ __code static const unsigned char OledFontTable[] = {
     0x3F, 0x40, 0x38, 0x40, 0x3F,   /* 31 'W' */
     0x07, 0x08, 0x70, 0x08, 0x07,   /* 32 'Y' */
     0x61, 0x51, 0x49, 0x45, 0x43,   /* 33 'Z' */
+    0x7F, 0x49, 0x49, 0x49, 0x36,   /* 34 'B' */
+    0x20, 0x10, 0x08, 0x04, 0x02,   /* 35 '/' */
 };
 
 #endif
